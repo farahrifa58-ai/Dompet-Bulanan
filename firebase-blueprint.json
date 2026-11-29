@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "UserBackup": {
+      "title": "UserBackup",
+      "description": "Single authoritative cloud backup document for Dompet Bulanan containing user settings, wallets, categories, recurring templates, monthly configs, monthly payment schedules, and transactions.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the backup owner."
+        },
+        "appName": {
+          "type": "string",
+          "description": "Application display identifier (Dompet Bulanan)."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Backup schema version number."
+        },
+        "backupTimestampMillis": {
+          "type": "integer",
+          "description": "Client epoch milliseconds when backup snapshot was generated."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Theme, management mode, default initial balance, and default monthly limit."
+        },
+        "categories": {
+          "type": "array",
+          "description": "List of expense and income categories."
+        },
+        "wallets": {
+          "type": "array",
+          "description": "List of user wallets."
+        },
+        "templates": {
+          "type": "array",
+          "description": "List of 1-click recurring bill templates."
+        },
+        "monthlyConfigs": {
+          "type": "array",
+          "description": "List of per-month opening balance and limit configurations."
+        },
+        "monthlySchedules": {
+          "type": "array",
+          "description": "List of monthly payment due date schedules."
+        },
+        "transactions": {
+          "type": "array",
+          "description": "List of recorded income and expense transactions."
+        },
+        "summary": {
+          "type": "object",
+          "description": "Backup summary counts and computed net balance."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on each backup overwrite (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "appName",
+        "schemaVersion",
+        "backupTimestampMillis",
+        "settings",
+        "categories",
+        "wallets",
+        "templates",
+        "monthlyConfigs",
+        "monthlySchedules",
+        "transactions",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/backup/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/UserBackup"
+      },
+      "description": "User-isolated cloud backup collection holding the primary dompet_bulanan backup document."
+    }
+  }
+}

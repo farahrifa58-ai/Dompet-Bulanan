@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Dompet Bulanan</string>
+    <string name="app_subtitle_dev">by Rafline Dev</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_reports">Laporan</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="action_add_expense">+ Catat Pengeluaran</string>
+    <string name="action_add_income">+ Tambah Pemasukan</string>
+    <string name="reminder_channel_name">Pengingat Harian Keuangan</string>
+    <string name="reminder_channel_desc">Notifikasi pengingat malam untuk mencatat pengeluaran harian</string>
+    <string name="reminder_notif_title">Waktunya Catat Pengeluaran Hari Ini</string>
+    <string name="reminder_notif_body">Luangkan 30 detik untuk mencatat transaksi hari ini agar keuangan tetap terkendali.</string>
+</resources>

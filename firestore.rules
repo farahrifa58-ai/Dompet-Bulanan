@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidSettings(s) {
+      return s is map &&
+             s.keys().hasAll(['isDarkMode', 'managementMode', 'defaultInitialBalance', 'defaultMonthlyLimit']) &&
+             s.keys().hasOnly(['isDarkMode', 'managementMode', 'defaultInitialBalance', 'defaultMonthlyLimit']) &&
+             s.isDarkMode is bool &&
+             s.managementMode in ['INITIAL_BALANCE', 'BUDGET_LIMIT', 'COMBINED'] &&
+             s.defaultInitialBalance is int &&
+             s.defaultMonthlyLimit is int &&
+             s.defaultMonthlyLimit >= 0;
+    }
+
+    function isValidSummary(sum) {
+      return sum is map &&
+             sum.keys().hasAll(['transactionCount', 'categoryCount', 'walletCount', 'scheduleCount', 'totalNetBalance']) &&
+             sum.keys().hasOnly(['transactionCount', 'categoryCount', 'walletCount', 'scheduleCount', 'totalNetBalance']) &&
+             sum.transactionCount is int && sum.transactionCount >= 0 &&
+             sum.categoryCount is int && sum.categoryCount >= 0 &&
+             sum.walletCount is int && sum.walletCount >= 0 &&
+             sum.scheduleCount is int && sum.scheduleCount >= 0 &&
+             sum.totalNetBalance is int;
+    }
+
+    function isValidUserBackup(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80 &&
+             data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100 &&
+             data.backupTimestampMillis is int && data.backupTimestampMillis > 0 &&
+             isValidSettings(data.settings) &&
+             isValidSummary(data.summary) &&
+             data.categories is list && data.categories.size() <= 500 &&
+             (data.categories.size() == 0 || data.categories[0] is map) &&
+             data.wallets is list && data.wallets.size() <= 100 &&
+             (data.wallets.size() == 0 || data.wallets[0] is map) &&
+             data.templates is list && data.templates.size() <= 500 &&
+             (data.templates.size() == 0 || data.templates[0] is map) &&
+             data.monthlyConfigs is list && data.monthlyConfigs.size() <= 600 &&
+             (data.monthlyConfigs.size() == 0 || data.monthlyConfigs[0] is map) &&
+             data.monthlySchedules is list && data.monthlySchedules.size() <= 500 &&
+             (data.monthlySchedules.size() == 0 || data.monthlySchedules[0] is map) &&
+             data.transactions is list && data.transactions.size() <= 10000 &&
+             (data.transactions.size() == 0 || data.transactions[0] is map) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/backup/{backupId} {
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(backupId) &&
+                       backupId == 'dompet_bulanan' &&
+                       incoming().keys().hasAll([
+                         'userId', 'appName', 'schemaVersion', 'backupTimestampMillis',
+                         'settings', 'categories', 'wallets', 'templates',
+                         'monthlyConfigs', 'monthlySchedules', 'transactions',
+                         'summary', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'appName', 'schemaVersion', 'backupTimestampMillis',
+                         'settings', 'categories', 'wallets', 'templates',
+                         'monthlyConfigs', 'monthlySchedules', 'transactions',
+                         'summary', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidUserBackup(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(backupId) &&
+                       backupId == 'dompet_bulanan' &&
+                       isValidUserBackup(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'appName', 'schemaVersion', 'backupTimestampMillis',
+                         'settings', 'categories', 'wallets', 'templates',
+                         'monthlyConfigs', 'monthlySchedules', 'transactions',
+                         'summary', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
+    }
+  }
+}

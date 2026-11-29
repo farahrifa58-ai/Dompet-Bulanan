@@ -1,0 +1,6 @@
+{
+  "name": "Dompet Bulanan",
+  "description": "Aplikasi pencatat keuangan bulanan offline-first dengan mode saldo awal, batas pemakaian, ekspor Excel/PDF, dan cadangan Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
