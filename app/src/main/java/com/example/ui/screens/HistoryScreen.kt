@@ -69,8 +69,10 @@ import com.example.domain.ManagementMode
 import com.example.domain.PeriodFilterType
 import com.example.ui.components.AppTopHeader
 import com.example.ui.components.CategoryDonutChart
+import com.example.ui.components.ProfileSwitcherBar
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.SoftCard
+import com.example.ui.components.TransactionDetailSheet
 import com.example.ui.components.TransactionItemRow
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.ExpenseCoralDark
@@ -100,6 +102,7 @@ fun HistoryScreen(
     val summary = uiState.filteredSummary
     var showSpecificDatePicker by remember { mutableStateOf(false) }
     var showDateRangePicker by remember { mutableStateOf(false) }
+    var detailTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var previewingReceiptTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
@@ -123,6 +126,18 @@ fun HistoryScreen(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Finance Profile Switcher (including "Semua Profil")
+            item {
+                ProfileSwitcherBar(
+                    profiles = uiState.budgetProfiles,
+                    selectedProfileId = filter.selectedProfileId,
+                    includeAllOption = true,
+                    onSelectProfile = { id ->
+                        onUpdateFilter { it.copy(selectedProfileId = id) }
+                    }
+                )
+            }
+
             // Period Filter Type 2x2 Grid
             item {
                 PeriodSelectorCard(
@@ -403,12 +418,21 @@ fun HistoryScreen(
                     }
                 }
             } else {
+                val showProfileBadges = filter.selectedProfileId == null && uiState.budgetProfiles.size > 1
                 items(uiState.filteredTransactions, key = { it.id }) { tx ->
+                    val txProfile = if (showProfileBadges) {
+                        uiState.budgetProfiles.firstOrNull { it.id == tx.profileId }
+                    } else {
+                        null
+                    }
                     TransactionItemRow(
                         transaction = tx,
+                        onClick = { detailTx = tx },
                         onEdit = { onEditTransaction(tx) },
                         onDelete = { deletingTx = tx },
-                        onPreviewReceipt = { previewingReceiptTx = tx }
+                        onPreviewReceipt = { previewingReceiptTx = tx },
+                        profileBadgeName = txProfile?.name,
+                        profileBadgeColorHex = txProfile?.colorHex
                     )
                 }
             }
@@ -458,6 +482,27 @@ fun HistoryScreen(
         ) {
             DateRangePicker(state = rangeState, modifier = Modifier.height(420.dp))
         }
+    }
+
+    detailTx?.let { tx ->
+        val profile = uiState.budgetProfiles.firstOrNull { it.id == tx.profileId }
+        TransactionDetailSheet(
+            transaction = tx,
+            profileName = profile?.name,
+            profileColorHex = profile?.colorHex,
+            onDismiss = { detailTx = null },
+            onEdit = {
+                detailTx = null
+                onEditTransaction(tx)
+            },
+            onDelete = {
+                detailTx = null
+                deletingTx = tx
+            },
+            onPreviewReceipt = {
+                previewingReceiptTx = tx
+            }
+        )
     }
 
     previewingReceiptTx?.let { tx ->

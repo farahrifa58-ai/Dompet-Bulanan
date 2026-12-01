@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.text.AnnotatedString
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.MonthlyConfigEntity
 import com.example.data.local.TransactionEntity
 import com.example.domain.BalanceCalculator
@@ -271,5 +272,143 @@ class FinanceCoreTest {
         assertEquals("Makan siang (Ada Bukti Foto)", PdfExporter.formatNoteForPdf(withPhotoAndNote))
         assertEquals("(Ada Bukti Foto)", PdfExporter.formatNoteForPdf(withPhotoNoNote))
         assertEquals("Makan siang", PdfExporter.formatNoteForPdf(withoutPhoto))
+    }
+
+    @Test
+    fun multiProfileBalancesRemainStrictlyIsolatedAndSumInAllProfiles() {
+        fun millis(year: Int, monthZero: Int, day: Int): Long =
+            Calendar.getInstance().apply {
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, monthZero)
+                set(Calendar.DAY_OF_MONTH, day)
+                set(Calendar.HOUR_OF_DAY, 10)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+        val profileA = BudgetProfileEntity(
+            id = 1L,
+            name = "Keuangan Bulanan A",
+            initialBalance = 4_000_000L,
+            monthlyLimit = 3_000_000L,
+            colorHex = 0xFF0D9488,
+            isDefault = true
+        )
+        val profileB = BudgetProfileEntity(
+            id = 2L,
+            name = "Keuangan Bulanan B",
+            initialBalance = 2_500_000L,
+            monthlyLimit = 1_500_000L,
+            colorHex = 0xFF0284C7,
+            isDefault = false
+        )
+        val txs = listOf(
+            TransactionEntity(
+                id = 1L,
+                type = TransactionType.EXPENSE,
+                amount = 400_000L,
+                categoryId = 1L,
+                categoryName = "Makan & Minum",
+                walletId = 1L,
+                walletName = "Dompet Tunai",
+                timestampMillis = millis(2026, Calendar.NOVEMBER, 10),
+                note = "Belanja A",
+                profileId = 1L
+            ),
+            TransactionEntity(
+                id = 2L,
+                type = TransactionType.EXPENSE,
+                amount = 150_000L,
+                categoryId = 2L,
+                categoryName = "Transportasi",
+                walletId = 1L,
+                walletName = "Dompet Tunai",
+                timestampMillis = millis(2026, Calendar.NOVEMBER, 12),
+                note = "Bensin B",
+                profileId = 2L
+            )
+        )
+
+        val openingADec = BalanceCalculator.computeProfileMonthOpeningBalance(
+            profile = profileA,
+            year = 2026,
+            monthZeroBased = Calendar.DECEMBER,
+            allTransactions = txs,
+            monthlyConfigs = emptyList()
+        )
+        val openingBDec = BalanceCalculator.computeProfileMonthOpeningBalance(
+            profile = profileB,
+            year = 2026,
+            monthZeroBased = Calendar.DECEMBER,
+            allTransactions = txs,
+            monthlyConfigs = emptyList()
+        )
+        val openingAllDec = BalanceCalculator.computeAllProfilesMonthOpeningBalance(
+            profiles = listOf(profileA, profileB),
+            year = 2026,
+            monthZeroBased = Calendar.DECEMBER,
+            allTransactions = txs,
+            monthlyConfigs = emptyList(),
+            fallbackDefaultBalance = 0L
+        )
+
+        assertEquals(3_600_000L, openingADec)
+        assertEquals(2_350_000L, openingBDec)
+        assertEquals(5_950_000L, openingAllDec)
+    }
+
+    @Test
+    fun profileMonthlyLimitAndDefaultProfileIdWorkProperly() {
+        val profileA = BudgetProfileEntity(
+            id = 1L,
+            name = "Keuangan Bulanan A",
+            initialBalance = 3_000_000L,
+            monthlyLimit = 2_000_000L,
+            colorHex = 0xFF0D9488,
+            isDefault = true
+        )
+        val profileB = BudgetProfileEntity(
+            id = 2L,
+            name = "Keuangan Bulanan B",
+            initialBalance = 1_500_000L,
+            monthlyLimit = 1_200_000L,
+            colorHex = 0xFF0284C7,
+            isDefault = false
+        )
+        val customConfig = MonthlyConfigEntity(
+            yearMonth = "2026-12",
+            initialBalance = 4_500_000L,
+            monthlyLimit = 2_800_000L
+        )
+
+        val limitA = BalanceCalculator.resolveProfileMonthlyLimit(
+            profile = profileA,
+            year = 2026,
+            monthZeroBased = Calendar.DECEMBER,
+            monthlyConfigs = listOf(customConfig)
+        )
+        val limitB = BalanceCalculator.resolveProfileMonthlyLimit(
+            profile = profileB,
+            year = 2026,
+            monthZeroBased = Calendar.DECEMBER,
+            monthlyConfigs = listOf(customConfig)
+        )
+
+        assertEquals(2_800_000L, limitA)
+        assertEquals(1_200_000L, limitB)
+
+        val txDefault = TransactionEntity(
+            id = 5L,
+            type = TransactionType.EXPENSE,
+            amount = 50_000L,
+            categoryId = 1L,
+            categoryName = "Makan & Minum",
+            walletId = 1L,
+            walletName = "Dompet Tunai",
+            timestampMillis = 1_700_000_000_000L,
+            note = "Makan"
+        )
+        assertEquals(1L, txDefault.profileId)
     }
 }

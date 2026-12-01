@@ -6,9 +6,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import com.example.R
 import com.example.data.local.UserSettings
 import com.example.domain.AppNotificationSound
@@ -18,6 +20,8 @@ import kotlin.math.abs
 object NotificationSoundHelper {
 
     private var previewPlayer: MediaPlayer? = null
+    private var alarmPlayer: MediaPlayer? = null
+    private var activeRingtoneFallback: Ringtone? = null
     private const val CHANNEL_PREFIX = "atur_uang_high_alarm_"
 
     fun rawResForPreset(key: String): Int {
@@ -66,7 +70,6 @@ object NotificationSoundHelper {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            // Clean up old channels with different sound signatures so Android always uses latest sound
             manager.notificationChannels
                 .filter { it.id.startsWith(CHANNEL_PREFIX) && it.id != channelId }
                 .forEach { old -> manager.deleteNotificationChannel(old.id) }
@@ -88,6 +91,7 @@ object NotificationSoundHelper {
                     enableLights(true)
                     setSound(soundUri, audioAttrs)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setBypassDnd(true)
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -95,6 +99,71 @@ object NotificationSoundHelper {
         return channelId
     }
 
+    @Synchronized
+    fun playAlarmSound(context: Context, uri: Uri) {
+        stopAlarmSound()
+        stopPreview()
+        runCatching {
+            val appCtx = context.applicationContext
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                runCatching { setWakeMode(appCtx, PowerManager.PARTIAL_WAKE_LOCK) }
+                setDataSource(appCtx, uri)
+                isLooping = false
+                setOnCompletionListener { completed ->
+                    runCatching { completed.release() }
+                    synchronized(this@NotificationSoundHelper) {
+                        if (alarmPlayer === completed) alarmPlayer = null
+                    }
+                }
+                setOnErrorListener { failed, _, _ ->
+                    runCatching { failed.release() }
+                    synchronized(this@NotificationSoundHelper) {
+                        if (alarmPlayer === failed) alarmPlayer = null
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            alarmPlayer = player
+        }.onFailure {
+            runCatching {
+                val ringtone = RingtoneManager.getRingtone(context.applicationContext, uri)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ringtone?.isLooping = false
+                }
+                ringtone?.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                activeRingtoneFallback = ringtone
+                ringtone?.play()
+            }
+        }
+    }
+
+    @Synchronized
+    fun stopAlarmSound() {
+        runCatching {
+            alarmPlayer?.let { p ->
+                if (p.isPlaying) p.stop()
+                p.release()
+            }
+        }
+        alarmPlayer = null
+        runCatching {
+            activeRingtoneFallback?.stop()
+        }
+        activeRingtoneFallback = null
+    }
+
+    @Synchronized
     fun playPreview(context: Context, uri: Uri) {
         stopPreview()
         runCatching {
@@ -109,7 +178,9 @@ object NotificationSoundHelper {
                 isLooping = false
                 setOnCompletionListener {
                     it.release()
-                    if (previewPlayer === it) previewPlayer = null
+                    synchronized(this@NotificationSoundHelper) {
+                        if (previewPlayer === it) previewPlayer = null
+                    }
                 }
                 prepare()
                 start()
@@ -123,6 +194,7 @@ object NotificationSoundHelper {
         }
     }
 
+    @Synchronized
     fun stopPreview() {
         runCatching {
             previewPlayer?.let { p ->

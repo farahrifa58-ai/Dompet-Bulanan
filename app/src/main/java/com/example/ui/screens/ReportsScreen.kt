@@ -20,10 +20,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableView
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,11 +58,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.example.data.local.TransactionEntity
 import com.example.domain.Formatters
 import com.example.domain.ManagementMode
 import com.example.domain.TransactionType
 import com.example.ui.components.AppTopHeader
+import com.example.ui.components.ProfileSwitcherBar
+import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.SoftCard
+import com.example.ui.components.TransactionDetailSheet
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.ExpenseCoralDark
 import com.example.ui.theme.IncomeEmerald
@@ -77,6 +84,8 @@ fun ReportsScreen(
     onToggleTheme: () -> Unit,
     onUpdateFilter: ((FilterState) -> FilterState) -> Unit,
     onGenerateExport: (ExportKind) -> Unit,
+    onEditTransaction: (TransactionEntity) -> Unit,
+    onDeleteTransaction: (Long) -> Unit,
     onShowMessage: (String) -> Unit,
     onBackToHome: () -> Unit,
     modifier: Modifier = Modifier
@@ -88,12 +97,18 @@ fun ReportsScreen(
     val filter = uiState.filterState
     val summary = uiState.filteredSummary
     val mode = uiState.settings.managementMode
+    val selectedProfileName = remember(uiState.budgetProfiles, filter.selectedProfileId) {
+        uiState.budgetProfiles.firstOrNull { it.id == filter.selectedProfileId }?.name ?: "Semua Profil"
+    }
     val sortedTx = remember(uiState.filteredTransactions) {
         uiState.filteredTransactions.sortedBy { it.timestampMillis }
     }
 
     var showSpecificDatePicker by remember { mutableStateOf(false) }
     var showDateRangePicker by remember { mutableStateOf(false) }
+    var detailTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var previewingReceiptTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
     val saveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -132,6 +147,18 @@ fun ReportsScreen(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Finance Profile Switcher (including "Semua Profil")
+            item {
+                ProfileSwitcherBar(
+                    profiles = uiState.budgetProfiles,
+                    selectedProfileId = filter.selectedProfileId,
+                    includeAllOption = true,
+                    onSelectProfile = { id ->
+                        onUpdateFilter { it.copy(selectedProfileId = id) }
+                    }
+                )
+            }
+
             // Period selector
             item {
                 PeriodSelectorCard(
@@ -278,7 +305,7 @@ fun ReportsScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Periode: ${summary.periodLabel}",
+                        text = "Profil: $selectedProfileName • Periode: ${summary.periodLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -332,7 +359,14 @@ fun ReportsScreen(
                         isDark -> IncomeMint
                         else -> IncomeEmerald
                     }
-                    SoftCard(cornerRadius = 14.dp, contentPadding = 10.dp) {
+                    SoftCard(
+                        cornerRadius = 14.dp,
+                        contentPadding = 10.dp,
+                        onClick = { detailTx = tx },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("report_tx_row_${tx.id}")
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -344,13 +378,27 @@ fun ReportsScreen(
                                 modifier = Modifier.width(26.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${tx.categoryName} • ${tx.walletName}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "${tx.categoryName} • ${tx.walletName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (!tx.receiptImagePath.isNullOrBlank()) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Receipt,
+                                            contentDescription = "Memiliki bukti foto",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "${Formatters.formatDateTime(tx.timestampMillis)}${if (tx.note.isNotBlank()) " • ${tx.note}" else ""}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -364,7 +412,13 @@ fun ReportsScreen(
                                 style = MoneyTextStyle.copy(fontSize = 12.sp),
                                 color = amtColor,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.width(105.dp)
+                                modifier = Modifier.width(96.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Lihat detail transaksi",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -438,6 +492,56 @@ fun ReportsScreen(
         ) {
             DateRangePicker(state = rangeState, modifier = Modifier.height(420.dp))
         }
+    }
+
+    detailTx?.let { tx ->
+        val profile = uiState.budgetProfiles.firstOrNull { it.id == tx.profileId }
+        TransactionDetailSheet(
+            transaction = tx,
+            profileName = profile?.name,
+            profileColorHex = profile?.colorHex,
+            onDismiss = { detailTx = null },
+            onEdit = {
+                detailTx = null
+                onEditTransaction(tx)
+            },
+            onDelete = {
+                detailTx = null
+                deletingTx = tx
+            },
+            onPreviewReceipt = {
+                previewingReceiptTx = tx
+            }
+        )
+    }
+
+    previewingReceiptTx?.let { tx ->
+        ReceiptPreviewDialog(
+            transaction = tx,
+            onDismiss = { previewingReceiptTx = null }
+        )
+    }
+
+    deletingTx?.let { tx ->
+        AlertDialog(
+            onDismissRequest = { deletingTx = null },
+            title = { Text("Hapus Transaksi?") },
+            text = {
+                Text("Hapus ${tx.categoryName} sebesar ${Formatters.formatRupiah(tx.amount)}?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteTransaction(tx.id)
+                        deletingTx = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ExpenseCoral)
+                ) { Text("Hapus") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTx = null }) { Text("Batal") }
+            }
+        )
     }
 }
 

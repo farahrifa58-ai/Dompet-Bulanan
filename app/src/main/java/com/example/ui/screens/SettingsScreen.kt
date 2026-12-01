@@ -2,11 +2,13 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -569,21 +573,124 @@ fun SettingsScreen(
                         )
                     }
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !DailyReminderScheduler.canScheduleExact(context)) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                    data = Uri.parse("package:${context.packageName}")
-                                }
-                                runCatching { context.startActivity(intent) }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val isExactAllowed = DailyReminderScheduler.canScheduleExact(context)
+                    val powerManager = remember(context) {
+                        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    }
+                    val isIgnoringBatteryOpt = remember(powerManager, context.packageName) {
+                        powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("alarm_reliability_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Izinkan Alarm Tepat Waktu (Opsional)")
+                            Text(
+                                text = "Status Alarm & Latar Belakang",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Menggunakan jadwal Alarm Jam Sistem (setAlarmClock), WakeLock, dan tombol \"Matikan Suara\" agar tetap berbunyi saat layar mati atau aplikasi ditutup.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isExactAllowed) Icons.Rounded.CheckCircle else Icons.Rounded.Alarm,
+                                    contentDescription = null,
+                                    tint = if (isExactAllowed) MaterialTheme.colorScheme.primary else ExpenseCoral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isExactAllowed) {
+                                        "Alarm Tepat Waktu: Aktif & Siap"
+                                    } else {
+                                        "Alarm Tepat Waktu: Perlu Izin Sistem"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isExactAllowed) MaterialTheme.colorScheme.primary else ExpenseCoral,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            if (!isExactAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("request_exact_alarm_button")
+                                ) {
+                                    Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Izinkan Alarm Tepat Waktu")
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isIgnoringBatteryOpt) Icons.Rounded.CheckCircle else Icons.Rounded.BatteryChargingFull,
+                                    contentDescription = null,
+                                    tint = if (isIgnoringBatteryOpt) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isIgnoringBatteryOpt) {
+                                        "Pengoptimalan Baterai: Bebas Pembatasan"
+                                    } else {
+                                        "Pengoptimalan Baterai: Dibatasi Sistem (Disarankan Bebas)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    val opened = runCatching { context.startActivity(batteryIntent) }.isSuccess
+                                    if (!opened) {
+                                        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                        runCatching { context.startActivity(appDetails) }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("battery_optimization_settings_button")
+                            ) {
+                                Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Atur Pengoptimalan Baterai HP")
+                            }
                         }
                     }
 
@@ -1080,6 +1187,7 @@ private fun BackupPreviewDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 PreviewRow("Tanggal Backup", preview.formattedDate)
+                PreviewRow("Profil Keuangan", "${preview.profileCount} profil")
                 PreviewRow("Jumlah Transaksi", "${preview.transactionCount} transaksi")
                 PreviewRow("Total Saldo", Formatters.formatRupiah(preview.totalNetBalance))
                 PreviewRow("Kategori & Dompet", "${preview.categoryCount} kategori • ${preview.walletCount} dompet")

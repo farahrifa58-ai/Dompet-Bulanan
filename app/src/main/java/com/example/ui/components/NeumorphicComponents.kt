@@ -551,6 +551,9 @@ fun TransactionItemRow(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onPreviewReceipt: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    profileBadgeName: String? = null,
+    profileBadgeColorHex: Long? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -565,9 +568,12 @@ fun TransactionItemRow(
     val receiptThumb = rememberReceiptImageBitmap(transaction.receiptImagePath, fullSize = false)
 
     SoftCard(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("tx_row_${transaction.id}"),
         cornerRadius = 14.dp,
-        contentPadding = 10.dp
+        contentPadding = 10.dp,
+        onClick = onClick
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -590,13 +596,38 @@ fun TransactionItemRow(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = transaction.categoryName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = transaction.categoryName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!profileBadgeName.isNullOrBlank()) {
+                        val pColor = Color(profileBadgeColorHex ?: 0xFF0D9488)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = pColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = profileBadgeName,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = pColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 if (transaction.note.isNotBlank()) {
                     Text(
                         text = transaction.note,

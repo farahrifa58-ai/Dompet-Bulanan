@@ -3,6 +3,7 @@ package com.example.notification
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesManager
 import com.example.domain.Formatters
@@ -15,6 +16,17 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
         val scheduleId = intent.getLongExtra(EXTRA_SCHEDULE_ID, -1L)
         if (scheduleId <= 0L) return
         val slot = intent.getStringExtra(EXTRA_SLOT) ?: SLOT_MORNING
+
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = runCatching {
+            powerManager?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "DompetBulanan:ScheduleAlarmWakeLock"
+            )?.apply {
+                setReferenceCounted(false)
+                acquire(15_000L)
+            }
+        }.getOrNull()
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -57,6 +69,9 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                     DailyReminderScheduler.scheduleMonthlyBillAlarm(context, schedule)
                 }
             } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
                 pendingResult.finish()
             }
         }

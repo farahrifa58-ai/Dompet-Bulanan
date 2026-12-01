@@ -49,6 +49,10 @@
           "type": "array",
           "description": "List of recorded income and expense transactions."
         },
+        "budgetProfiles": {
+          "type": "array",
+          "description": "List of monthly financial profiles (e.g., Keuangan Bulanan A, B) with separate balances and limits."
+        },
         "summary": {
           "type": "object",
           "description": "Backup summary counts and computed net balance."

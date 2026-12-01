@@ -63,6 +63,11 @@ service cloud.firestore {
              (data.monthlySchedules.size() == 0 || data.monthlySchedules[0] is map) &&
              data.transactions is list && data.transactions.size() <= 10000 &&
              (data.transactions.size() == 0 || data.transactions[0] is map) &&
+             (!('budgetProfiles' in data.keys()) || (
+               data.budgetProfiles is list &&
+               data.budgetProfiles.size() <= 100 &&
+               (data.budgetProfiles.size() == 0 || data.budgetProfiles[0] is map)
+             )) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -84,7 +89,7 @@ service cloud.firestore {
                          'userId', 'appName', 'schemaVersion', 'backupTimestampMillis',
                          'settings', 'categories', 'wallets', 'templates',
                          'monthlyConfigs', 'monthlySchedules', 'transactions',
-                         'summary', 'createdAt', 'updatedAt'
+                         'budgetProfiles', 'summary', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
                        incoming().createdAt <= request.time &&
@@ -101,7 +106,7 @@ service cloud.firestore {
                          'appName', 'schemaVersion', 'backupTimestampMillis',
                          'settings', 'categories', 'wallets', 'templates',
                          'monthlyConfigs', 'monthlySchedules', 'transactions',
-                         'summary', 'updatedAt'
+                         'budgetProfiles', 'summary', 'updatedAt'
                        ]);
 
       allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);

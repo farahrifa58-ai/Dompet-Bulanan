@@ -92,6 +92,18 @@ function buildBackupPayload(uid, overrides = {}) {
         walletName: "Dompet Tunai",
         timestampMillis: Date.now() - 5000,
         note: "Token PLN",
+        profileId: 1,
+      },
+    ],
+    budgetProfiles: [
+      {
+        id: 1,
+        name: "Keuangan Bulanan A",
+        yearMonth: "",
+        initialBalance: 2000000,
+        monthlyLimit: 1500000,
+        colorHex: 4279080072,
+        isDefault: true,
       },
     ],
     summary: {
@@ -152,7 +164,7 @@ test("Authenticated owner can create, update (overwrite), read, and list own dom
   await assertSucceeds(
     docRef.update({
       appName: "Dompet Bulanan",
-      schemaVersion: 2,
+      schemaVersion: 3,
       backupTimestampMillis: Date.now() - 500,
       settings: payload.settings,
       categories: payload.categories,
@@ -161,6 +173,7 @@ test("Authenticated owner can create, update (overwrite), read, and list own dom
       monthlyConfigs: payload.monthlyConfigs,
       monthlySchedules: payload.monthlySchedules,
       transactions: payload.transactions,
+      budgetProfiles: payload.budgetProfiles,
       summary: {
         transactionCount: 2,
         categoryCount: 1,

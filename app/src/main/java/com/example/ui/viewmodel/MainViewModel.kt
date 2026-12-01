@@ -11,6 +11,7 @@ import com.example.backup.BackupSerializer
 import com.example.backup.CloudSignInAttempt
 import com.example.backup.FirebaseCloudBackupManager
 import com.example.data.local.AppDatabase
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.MonthlyConfigEntity
 import com.example.data.local.MonthlyScheduleEntity
@@ -59,6 +60,7 @@ data class FilterState(
     val selectedMonthZeroBased: Int = Calendar.getInstance().get(Calendar.MONTH),
     val selectedCategoryName: String? = null,
     val selectedWalletId: Long? = null,
+    val selectedProfileId: Long? = null,
     val searchQuery: String = ""
 )
 
@@ -81,10 +83,14 @@ enum class PendingCloudAction {
 
 data class MainUiState(
     val settings: UserSettings = UserSettings(),
+    val budgetProfiles: List<BudgetProfileEntity> = emptyList(),
+    val activeProfile: BudgetProfileEntity? = null,
     val categories: List<CategoryEntity> = emptyList(),
     val wallets: List<WalletEntity> = emptyList(),
     val templates: List<RecurringTemplateEntity> = emptyList(),
+    val homeTemplates: List<RecurringTemplateEntity> = emptyList(),
     val monthlySchedules: List<MonthlyScheduleEntity> = emptyList(),
+    val homeMonthlySchedules: List<MonthlyScheduleEntity> = emptyList(),
     val walletSummaries: List<WalletSummary> = emptyList(),
     val homeSummary: PeriodSummary = emptyPeriodSummary(),
     val allTransactions: List<TransactionEntity> = emptyList(),
@@ -159,7 +165,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.allWallets,
         repository.allTemplates,
         repository.allMonthlyConfigs,
-        repository.allMonthlySchedules
+        repository.allMonthlySchedules,
+        repository.allBudgetProfiles
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         CoreDataBundle(
@@ -168,7 +175,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             wallets = arr[2] as List<WalletEntity>,
             templates = arr[3] as List<RecurringTemplateEntity>,
             monthlyConfigs = arr[4] as List<MonthlyConfigEntity>,
-            monthlySchedules = arr[5] as List<MonthlyScheduleEntity>
+            monthlySchedules = arr[5] as List<MonthlyScheduleEntity>,
+            budgetProfiles = arr[6] as List<BudgetProfileEntity>
         )
     }
 
@@ -178,7 +186,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val wallets: List<WalletEntity>,
         val templates: List<RecurringTemplateEntity>,
         val monthlyConfigs: List<MonthlyConfigEntity>,
-        val monthlySchedules: List<MonthlyScheduleEntity>
+        val monthlySchedules: List<MonthlyScheduleEntity>,
+        val budgetProfiles: List<BudgetProfileEntity>
     )
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -193,26 +202,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val templates = core.templates
         val monthlyConfigs = core.monthlyConfigs
         val monthlySchedules = core.monthlySchedules
+        val profiles = core.budgetProfiles
+
+        val activeProfile = profiles.firstOrNull { it.id == settings.activeProfileId }
+            ?: profiles.firstOrNull { it.isDefault }
+            ?: profiles.firstOrNull()
+        val activeProfileId = activeProfile?.id ?: 1L
+        val homeProfileTx = transactions.filter { it.profileId == activeProfileId }
 
         val nowCal = Calendar.getInstance()
         val curYear = nowCal.get(Calendar.YEAR)
         val curMonth = nowCal.get(Calendar.MONTH)
         val (curStart, curEnd) = Formatters.monthRangeMillis(curYear, curMonth)
-        val curInitial = BalanceCalculator.computeMonthOpeningBalance(
-            year = curYear,
-            monthZeroBased = curMonth,
-            transactions = transactions,
-            monthlyConfigs = monthlyConfigs,
-            defaultInitialBalance = settings.defaultInitialBalance
-        )
-        val curLimit = BalanceCalculator.resolveMonthlyLimit(
-            year = curYear,
-            monthZeroBased = curMonth,
-            monthlyConfigs = monthlyConfigs,
-            defaultMonthlyLimit = settings.defaultMonthlyLimit
-        )
+        val curInitial = if (activeProfile != null) {
+            BalanceCalculator.computeProfileMonthOpeningBalance(
+                profile = activeProfile,
+                year = curYear,
+                monthZeroBased = curMonth,
+                allTransactions = transactions,
+                monthlyConfigs = monthlyConfigs
+            )
+        } else {
+            BalanceCalculator.computeMonthOpeningBalance(
+                year = curYear,
+                monthZeroBased = curMonth,
+                transactions = homeProfileTx,
+                monthlyConfigs = monthlyConfigs,
+                defaultInitialBalance = settings.defaultInitialBalance
+            )
+        }
+        val curLimit = if (activeProfile != null) {
+            BalanceCalculator.resolveProfileMonthlyLimit(
+                profile = activeProfile,
+                year = curYear,
+                monthZeroBased = curMonth,
+                monthlyConfigs = monthlyConfigs
+            )
+        } else {
+            BalanceCalculator.resolveMonthlyLimit(
+                year = curYear,
+                monthZeroBased = curMonth,
+                monthlyConfigs = monthlyConfigs,
+                defaultMonthlyLimit = settings.defaultMonthlyLimit
+            )
+        }
 
-        val curMonthTx = transactions.filter { it.timestampMillis in curStart..curEnd }
+        val curMonthTx = homeProfileTx.filter { it.timestampMillis in curStart..curEnd }
         val homeSummary = buildSummary(
             label = Formatters.formatMonthYear(curYear, curMonth),
             txs = curMonthTx,
@@ -225,12 +260,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val todayStart = Formatters.startOfDayMillis(nowCal.timeInMillis)
         val todayEnd = Formatters.endOfDayMillis(nowCal.timeInMillis)
-        val todayTx = transactions.filter { it.timestampMillis in todayStart..todayEnd }
+        val todayTx = homeProfileTx.filter { it.timestampMillis in todayStart..todayEnd }
         val todayIncome = todayTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
         val todayExpense = todayTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
 
         val walletSummaries = wallets.map { w ->
-            val wTx = transactions.filter { it.walletId == w.id }
+            val wTx = homeProfileTx.filter { it.walletId == w.id }
             WalletSummary(
                 walletId = w.id,
                 walletName = w.name,
@@ -241,34 +276,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
+        val homeTemplates = templates.filter { it.profileId == activeProfileId }
+        val homeSchedules = monthlySchedules.filter { it.profileId == activeProfileId }
+
+        val selectedFilterProfile = filter.selectedProfileId?.let { pid ->
+            profiles.firstOrNull { it.id == pid }
+        }
+        val profileScopedTx = if (selectedFilterProfile != null) {
+            transactions.filter { it.profileId == selectedFilterProfile.id }
+        } else {
+            transactions
+        }
+
         val (periodStart, periodEnd, periodLabel) = resolvePeriodBounds(filter)
         val periodStartCal = Calendar.getInstance().apply { timeInMillis = periodStart }
         val pYear = if (filter.periodType == PeriodFilterType.MONTHLY) filter.selectedYear else periodStartCal.get(Calendar.YEAR)
         val pMonth = if (filter.periodType == PeriodFilterType.MONTHLY) filter.selectedMonthZeroBased else periodStartCal.get(Calendar.MONTH)
-        val monthOpening = BalanceCalculator.computeMonthOpeningBalance(
-            year = pYear,
-            monthZeroBased = pMonth,
-            transactions = transactions,
-            monthlyConfigs = monthlyConfigs,
-            defaultInitialBalance = settings.defaultInitialBalance
-        )
+        val monthOpening = if (selectedFilterProfile != null) {
+            BalanceCalculator.computeProfileMonthOpeningBalance(
+                profile = selectedFilterProfile,
+                year = pYear,
+                monthZeroBased = pMonth,
+                allTransactions = transactions,
+                monthlyConfigs = monthlyConfigs
+            )
+        } else {
+            BalanceCalculator.computeAllProfilesMonthOpeningBalance(
+                profiles = profiles,
+                year = pYear,
+                monthZeroBased = pMonth,
+                allTransactions = transactions,
+                monthlyConfigs = monthlyConfigs,
+                fallbackDefaultBalance = settings.defaultInitialBalance
+            )
+        }
         val periodInitial = if (filter.periodType == PeriodFilterType.MONTHLY) {
             monthOpening
         } else {
             val (mStart, _) = Formatters.monthRangeMillis(pYear, pMonth)
-            val intraMonthPrior = transactions.filter { it.timestampMillis >= mStart && it.timestampMillis < periodStart }
+            val intraMonthPrior = profileScopedTx.filter { it.timestampMillis >= mStart && it.timestampMillis < periodStart }
             val priorInc = intraMonthPrior.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
             val priorExp = intraMonthPrior.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
             monthOpening + priorInc - priorExp
         }
-        val periodLimit = BalanceCalculator.resolveMonthlyLimit(
-            year = pYear,
-            monthZeroBased = pMonth,
-            monthlyConfigs = monthlyConfigs,
-            defaultMonthlyLimit = settings.defaultMonthlyLimit
-        )
+        val periodLimit = if (selectedFilterProfile != null) {
+            BalanceCalculator.resolveProfileMonthlyLimit(
+                profile = selectedFilterProfile,
+                year = pYear,
+                monthZeroBased = pMonth,
+                monthlyConfigs = monthlyConfigs
+            )
+        } else if (profiles.isNotEmpty()) {
+            profiles.sumOf { p ->
+                BalanceCalculator.resolveProfileMonthlyLimit(
+                    profile = p,
+                    year = pYear,
+                    monthZeroBased = pMonth,
+                    monthlyConfigs = monthlyConfigs
+                )
+            }
+        } else {
+            BalanceCalculator.resolveMonthlyLimit(
+                year = pYear,
+                monthZeroBased = pMonth,
+                monthlyConfigs = monthlyConfigs,
+                defaultMonthlyLimit = settings.defaultMonthlyLimit
+            )
+        }
 
-        val filteredTx = transactions.filter { tx ->
+        val filteredTx = profileScopedTx.filter { tx ->
             val inRange = tx.timestampMillis in periodStart..periodEnd
             val matchCat = filter.selectedCategoryName == null || tx.categoryName == filter.selectedCategoryName
             val matchWallet = filter.selectedWalletId == null || tx.walletId == filter.selectedWalletId
@@ -294,10 +370,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         MainUiState(
             settings = settings,
+            budgetProfiles = profiles,
+            activeProfile = activeProfile,
             categories = categories,
             wallets = wallets,
             templates = templates,
+            homeTemplates = homeTemplates,
             monthlySchedules = monthlySchedules,
+            homeMonthlySchedules = homeSchedules,
             walletSummaries = walletSummaries,
             homeSummary = homeSummary,
             allTransactions = transactions,
@@ -455,10 +535,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectHomeProfile(profileId: Long) {
+        viewModelScope.launch {
+            repository.setActiveProfileId(profileId)
+        }
+    }
+
+    fun createBudgetProfile(
+        name: String,
+        initialBalance: Long,
+        monthlyLimit: Long,
+        colorHex: Long
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            showMessage("Nama profil wajib diisi.")
+            return
+        }
+        viewModelScope.launch {
+            val newId = repository.insertBudgetProfile(
+                BudgetProfileEntity(
+                    name = trimmed,
+                    yearMonth = "",
+                    initialBalance = initialBalance.coerceAtLeast(0L),
+                    monthlyLimit = monthlyLimit.coerceAtLeast(100_000L),
+                    colorHex = colorHex,
+                    isDefault = false
+                )
+            )
+            repository.setActiveProfileId(newId)
+            showMessage("Profil '$trimmed' dibuat & diaktifkan.")
+        }
+    }
+
+    fun updateBudgetProfile(profile: BudgetProfileEntity) {
+        val trimmed = profile.name.trim()
+        if (trimmed.isEmpty()) {
+            showMessage("Nama profil wajib diisi.")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateBudgetProfile(profile.copy(name = trimmed))
+            showMessage("Profil '$trimmed' diperbarui.")
+        }
+    }
+
+    fun deleteBudgetProfile(profileId: Long) {
+        viewModelScope.launch {
+            val profiles = uiState.value.budgetProfiles
+            val target = profiles.firstOrNull { it.id == profileId } ?: return@launch
+            if (target.isDefault || profiles.size <= 1) {
+                showMessage("Profil utama tidak dapat dihapus.")
+                return@launch
+            }
+            uiState.value.monthlySchedules
+                .filter { it.profileId == profileId }
+                .forEach { DailyReminderScheduler.cancelMonthlyBillAlarm(getApplication(), it.id) }
+            repository.deleteBudgetProfileAndData(profileId)
+            val fallbackId = profiles.firstOrNull { it.isDefault && it.id != profileId }?.id
+                ?: profiles.firstOrNull { it.id != profileId }?.id ?: 1L
+            repository.setActiveProfileId(fallbackId)
+            filterFlow.update { f ->
+                if (f.selectedProfileId == profileId) f.copy(selectedProfileId = null) else f
+            }
+            showMessage("Profil '${target.name}' dihapus.")
+        }
+    }
+
     fun saveCurrentMonthTargets(initialBalance: Long, monthlyLimit: Long) {
         viewModelScope.launch {
-            val ym = Formatters.currentYearMonthKey()
-            repository.saveMonthlyConfig(ym, initialBalance, monthlyLimit)
+            val activeId = uiState.value.activeProfile?.id ?: 1L
+            repository.saveProfileTargets(activeId, initialBalance, monthlyLimit)
             showMessage("Saldo awal & batas bulanan diperbarui.")
         }
     }
@@ -471,7 +618,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wallet: WalletEntity,
         timestampMillis: Long,
         note: String,
-        receiptImagePath: String? = null
+        receiptImagePath: String? = null,
+        profileId: Long = uiState.value.activeProfile?.id ?: 1L
     ) {
         if (amount <= 0L) {
             showMessage("Nominal harus lebih dari Rp 0")
@@ -494,7 +642,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 walletName = wallet.name,
                 timestampMillis = timestampMillis,
                 note = note.trim(),
-                receiptImagePath = cleanReceiptPath
+                receiptImagePath = cleanReceiptPath,
+                profileId = profileId
             )
             if (existingId != null && existingId > 0L) {
                 repository.updateTransaction(entity)
@@ -546,7 +695,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 walletId = template.walletId,
                 walletName = template.walletName,
                 timestampMillis = System.currentTimeMillis(),
-                note = template.note.ifBlank { template.title }
+                note = template.note.ifBlank { template.title },
+                profileId = template.profileId
             )
             repository.addTransaction(tx)
             showMessage("Tagihan '${template.title}' (${Formatters.formatRupiah(template.amount)}) dicatat.")
@@ -561,6 +711,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         note: String
     ) {
         if (title.isBlank() || amount <= 0L) return
+        val activeProfileId = uiState.value.activeProfile?.id ?: 1L
         viewModelScope.launch {
             repository.addRecurringTemplate(
                 RecurringTemplateEntity(
@@ -570,7 +721,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     categoryName = category.name,
                     walletId = wallet.id,
                     walletName = wallet.name,
-                    note = note.trim().ifBlank { title.trim() }
+                    note = note.trim().ifBlank { title.trim() },
+                    profileId = activeProfileId
                 )
             )
             showMessage("Template '$title' ditambahkan.")
@@ -601,6 +753,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val cleanEstimatedAmount = estimatedAmount.coerceAtLeast(0L)
+        val existingProfileId = existingId?.let { id ->
+            uiState.value.monthlySchedules.firstOrNull { it.id == id }?.profileId
+        }
+        val targetProfileId = existingProfileId ?: (uiState.value.activeProfile?.id ?: 1L)
         viewModelScope.launch {
             val entity = MonthlyScheduleEntity(
                 id = existingId ?: 0L,
@@ -613,7 +769,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 walletName = wallet.name,
                 note = note.trim().ifBlank { "Jadwal bayar ${title.trim()}" },
                 isActive = isActive,
-                lastPaidYearMonth = lastPaidYearMonth
+                lastPaidYearMonth = lastPaidYearMonth,
+                profileId = targetProfileId
             )
             val savedId = repository.upsertMonthlySchedule(entity)
             val finalEntity = entity.copy(id = if (entity.id > 0L) entity.id else savedId)
@@ -654,7 +811,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         walletId = schedule.walletId,
                         walletName = schedule.walletName,
                         timestampMillis = System.currentTimeMillis(),
-                        note = schedule.note.ifBlank { "Bayar ${schedule.title}" }
+                        note = schedule.note.ifBlank { "Bayar ${schedule.title}" },
+                        profileId = schedule.profileId
                     )
                 )
                 showMessage("'${schedule.title}' lunas & dicatat (${Formatters.formatRupiah(amountToRecord)}).")
@@ -745,6 +903,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             transientFlow.update { it.copy(isBusy = true) }
             val state = uiState.value
             val stamp = Formatters.currentYearMonthKey()
+            val profileLabel = state.budgetProfiles
+                .firstOrNull { it.id == state.filterState.selectedProfileId }
+                ?.name
+                ?: "Semua Profil"
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     when (kind) {
@@ -755,7 +917,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 state.filteredSummary,
                                 state.settings.managementMode,
                                 state.filteredTransactions,
-                                name
+                                name,
+                                profileLabel
                             )
                             ExportOutput(
                                 file = file,
@@ -771,7 +934,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 state.filteredSummary,
                                 state.settings.managementMode,
                                 state.filteredTransactions,
-                                name
+                                name,
+                                profileLabel
                             )
                             ExportOutput(
                                 file = file,

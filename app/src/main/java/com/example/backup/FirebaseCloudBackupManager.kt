@@ -14,6 +14,7 @@ import androidx.credentials.exceptions.GetCredentialProviderConfigurationExcepti
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.MonthlyConfigEntity
 import com.example.data.local.MonthlyScheduleEntity
@@ -78,7 +79,7 @@ class FirebaseCloudBackupManager(
         private const val BACKUP_COLLECTION_USERS = "users"
         private const val BACKUP_COLLECTION_SUB = "backup"
         private const val BACKUP_DOC_ID = "dompet_bulanan"
-        private const val SCHEMA_VERSION = 2L
+        private const val SCHEMA_VERSION = 3L
     }
 
     fun currentAccountInfo(): CloudAccountInfo? {
@@ -324,12 +325,13 @@ class FirebaseCloudBackupManager(
         val nowCal = Calendar.getInstance()
         val curY = nowCal.get(Calendar.YEAR)
         val curM = nowCal.get(Calendar.MONTH)
-        val curOpening = BalanceCalculator.computeMonthOpeningBalance(
+        val curOpening = BalanceCalculator.computeAllProfilesMonthOpeningBalance(
+            profiles = snapshot.budgetProfiles,
             year = curY,
             monthZeroBased = curM,
-            transactions = snapshot.transactions,
+            allTransactions = snapshot.transactions,
             monthlyConfigs = snapshot.monthlyConfigs,
-            defaultInitialBalance = snapshot.settings.defaultInitialBalance
+            fallbackDefaultBalance = snapshot.settings.defaultInitialBalance
         )
         val (curStart, curEnd) = Formatters.monthRangeMillis(curY, curM)
         val curTx = snapshot.transactions.filter { it.timestampMillis in curStart..curEnd }
@@ -343,6 +345,18 @@ class FirebaseCloudBackupManager(
             "defaultInitialBalance" to snapshot.settings.defaultInitialBalance,
             "defaultMonthlyLimit" to snapshot.settings.defaultMonthlyLimit
         )
+
+        val profilesList = snapshot.budgetProfiles.map { p ->
+            mapOf(
+                "id" to p.id,
+                "name" to p.name,
+                "yearMonth" to p.yearMonth,
+                "initialBalance" to p.initialBalance,
+                "monthlyLimit" to p.monthlyLimit,
+                "colorHex" to p.colorHex,
+                "isDefault" to p.isDefault
+            )
+        }
 
         val categoriesList = snapshot.categories.map { c ->
             mapOf(
@@ -375,7 +389,8 @@ class FirebaseCloudBackupManager(
                 "walletId" to t.walletId,
                 "walletName" to t.walletName,
                 "note" to t.note,
-                "dayOfMonth" to t.dayOfMonth
+                "dayOfMonth" to t.dayOfMonth,
+                "profileId" to t.profileId
             )
         }
 
@@ -399,7 +414,8 @@ class FirebaseCloudBackupManager(
                 "walletName" to ms.walletName,
                 "note" to ms.note,
                 "isActive" to ms.isActive,
-                "lastPaidYearMonth" to (ms.lastPaidYearMonth ?: "")
+                "lastPaidYearMonth" to (ms.lastPaidYearMonth ?: ""),
+                "profileId" to ms.profileId
             )
         }
 
@@ -414,7 +430,8 @@ class FirebaseCloudBackupManager(
                 "walletName" to tx.walletName,
                 "timestampMillis" to tx.timestampMillis,
                 "note" to tx.note,
-                "receiptImagePath" to (tx.receiptImagePath ?: "")
+                "receiptImagePath" to (tx.receiptImagePath ?: ""),
+                "profileId" to tx.profileId
             )
         }
 
@@ -431,6 +448,7 @@ class FirebaseCloudBackupManager(
             "schemaVersion" to SCHEMA_VERSION,
             "backupTimestampMillis" to backupMillis,
             "settings" to settingsMap,
+            "budgetProfiles" to profilesList,
             "categories" to categoriesList,
             "wallets" to walletsList,
             "templates" to templatesList,
@@ -454,6 +472,21 @@ class FirebaseCloudBackupManager(
             defaultInitialBalance = (settingsMap["defaultInitialBalance"] as? Number)?.toLong() ?: 0L,
             defaultMonthlyLimit = (settingsMap["defaultMonthlyLimit"] as? Number)?.toLong() ?: 3_000_000L
         )
+
+        val profilesRaw = data["budgetProfiles"] as? List<Map<String, Any?>> ?: emptyList()
+        val budgetProfiles = profilesRaw.mapNotNull { m ->
+            val name = (m["name"] as? String)?.trim().orEmpty()
+            if (name.isEmpty()) return@mapNotNull null
+            BudgetProfileEntity(
+                id = (m["id"] as? Number)?.toLong() ?: 0L,
+                name = name,
+                yearMonth = (m["yearMonth"] as? String) ?: "",
+                initialBalance = (m["initialBalance"] as? Number)?.toLong() ?: 0L,
+                monthlyLimit = ((m["monthlyLimit"] as? Number)?.toLong() ?: 3_000_000L).coerceAtLeast(0L),
+                colorHex = (m["colorHex"] as? Number)?.toLong() ?: 0xFF0D9488,
+                isDefault = (m["isDefault"] as? Boolean) ?: false
+            )
+        }
 
         val categoriesRaw = data["categories"] as? List<Map<String, Any?>> ?: emptyList()
         val categories = categoriesRaw.mapNotNull { m ->
@@ -497,7 +530,8 @@ class FirebaseCloudBackupManager(
                 walletId = (m["walletId"] as? Number)?.toLong() ?: 1L,
                 walletName = (m["walletName"] as? String) ?: "Dompet Tunai",
                 note = (m["note"] as? String) ?: "",
-                dayOfMonth = ((m["dayOfMonth"] as? Number)?.toInt() ?: 1).coerceIn(1, 28)
+                dayOfMonth = ((m["dayOfMonth"] as? Number)?.toInt() ?: 1).coerceIn(1, 28),
+                profileId = ((m["profileId"] as? Number)?.toLong() ?: 1L).coerceAtLeast(1L)
             )
         }
 
@@ -528,7 +562,8 @@ class FirebaseCloudBackupManager(
                 walletName = (m["walletName"] as? String) ?: "Dompet Tunai",
                 note = (m["note"] as? String) ?: "",
                 isActive = (m["isActive"] as? Boolean) ?: true,
-                lastPaidYearMonth = lastPaid
+                lastPaidYearMonth = lastPaid,
+                profileId = ((m["profileId"] as? Number)?.toLong() ?: 1L).coerceAtLeast(1L)
             )
         }
 
@@ -548,7 +583,8 @@ class FirebaseCloudBackupManager(
                 walletName = (m["walletName"] as? String) ?: "Dompet Tunai",
                 timestampMillis = (m["timestampMillis"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 note = (m["note"] as? String) ?: "",
-                receiptImagePath = (m["receiptImagePath"] as? String)?.trim()?.ifEmpty { null }
+                receiptImagePath = (m["receiptImagePath"] as? String)?.trim()?.ifEmpty { null },
+                profileId = ((m["profileId"] as? Number)?.toLong() ?: 1L).coerceAtLeast(1L)
             )
         }
 
@@ -559,7 +595,8 @@ class FirebaseCloudBackupManager(
             wallets = wallets,
             templates = templates,
             monthlyConfigs = monthlyConfigs,
-            monthlySchedules = monthlySchedules
+            monthlySchedules = monthlySchedules,
+            budgetProfiles = budgetProfiles
         )
     }
 

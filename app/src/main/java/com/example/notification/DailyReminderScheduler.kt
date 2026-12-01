@@ -5,11 +5,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.example.MainActivity
 import com.example.data.local.MonthlyScheduleEntity
 import java.util.Calendar
 
 object DailyReminderScheduler {
     private const val DAILY_REQUEST_CODE = 2026
+    private const val DAILY_SHOW_REQUEST_CODE = 2027
     private const val SCHEDULE_MORNING_REQ_BASE = 40000
     private const val SCHEDULE_EVENING_REQ_BASE = 50000
     const val MORNING_HOUR = 7
@@ -21,18 +23,29 @@ object DailyReminderScheduler {
         return alarmManager.canScheduleExactAlarms()
     }
 
-    private fun scheduleExactOrFallback(
+    private fun buildShowAppPendingIntent(context: Context): PendingIntent {
+        val showIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            DAILY_SHOW_REQUEST_CODE,
+            showIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun scheduleAlarmClockOrFallback(
+        context: Context,
         alarmManager: AlarmManager,
         triggerAtMillis: Long,
         pendingIntent: PendingIntent
     ) {
         try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
+                val showPending = buildShowAppPendingIntent(context)
+                val info = AlarmManager.AlarmClockInfo(triggerAtMillis, showPending)
+                alarmManager.setAlarmClock(info, pendingIntent)
             } else {
                 alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
@@ -41,11 +54,19 @@ object DailyReminderScheduler {
                 )
             }
         } catch (_: SecurityException) {
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerAtMillis,
-                pendingIntent
-            )
+            runCatching {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }.onFailure {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
         }
     }
 
@@ -70,7 +91,7 @@ object DailyReminderScheduler {
             }
         }
 
-        scheduleExactOrFallback(alarmManager, trigger.timeInMillis, pendingIntent)
+        scheduleAlarmClockOrFallback(context, alarmManager, trigger.timeInMillis, pendingIntent)
     }
 
     fun cancel(context: Context) {
@@ -135,7 +156,7 @@ object DailyReminderScheduler {
             hour = hour,
             minute = minute
         )
-        scheduleExactOrFallback(alarmManager, triggerMillis, pendingIntent)
+        scheduleAlarmClockOrFallback(context, alarmManager, triggerMillis, pendingIntent)
     }
 
     fun cancelMonthlyBillAlarm(context: Context, scheduleId: Long) {

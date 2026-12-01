@@ -33,7 +33,8 @@ data class UserSettings(
     val systemSoundTitle: String? = null,
     val googleEmail: String? = null,
     val googleDisplayName: String? = null,
-    val lastDriveBackupMillis: Long? = null
+    val lastDriveBackupMillis: Long? = null,
+    val activeProfileId: Long = 1L
 )
 
 class PreferencesManager(private val context: Context) {
@@ -53,6 +54,8 @@ class PreferencesManager(private val context: Context) {
         val GOOGLE_EMAIL = stringPreferencesKey("google_email")
         val GOOGLE_DISPLAY_NAME = stringPreferencesKey("google_display_name")
         val LAST_DRIVE_BACKUP_MILLIS = longPreferencesKey("last_drive_backup_millis")
+        val ACTIVE_PROFILE_ID = longPreferencesKey("active_profile_id")
+        val LEGACY_PROFILE_SYNCED = booleanPreferencesKey("legacy_profile_synced")
     }
 
     val userSettingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -79,11 +82,24 @@ class PreferencesManager(private val context: Context) {
             systemSoundTitle = prefs[Keys.SYSTEM_SOUND_TITLE],
             googleEmail = prefs[Keys.GOOGLE_EMAIL],
             googleDisplayName = prefs[Keys.GOOGLE_DISPLAY_NAME],
-            lastDriveBackupMillis = prefs[Keys.LAST_DRIVE_BACKUP_MILLIS]
+            lastDriveBackupMillis = prefs[Keys.LAST_DRIVE_BACKUP_MILLIS],
+            activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L
         )
     }
 
     suspend fun getSnapshot(): UserSettings = userSettingsFlow.first()
+
+    suspend fun isLegacyProfileSynced(): Boolean {
+        return context.dataStore.data.first()[Keys.LEGACY_PROFILE_SYNCED] ?: false
+    }
+
+    suspend fun markLegacyProfileSynced() {
+        context.dataStore.edit { it[Keys.LEGACY_PROFILE_SYNCED] = true }
+    }
+
+    suspend fun setActiveProfileId(profileId: Long) {
+        context.dataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = profileId }
+    }
 
     suspend fun setDarkMode(enabled: Boolean) {
         context.dataStore.edit { it[Keys.IS_DARK_MODE] = enabled }

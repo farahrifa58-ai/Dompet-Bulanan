@@ -25,11 +25,12 @@ object PdfExporter {
         summary: PeriodSummary,
         mode: ManagementMode,
         transactions: List<TransactionEntity>,
-        fileName: String
+        fileName: String,
+        profileLabel: String = "Semua Profil"
     ): File {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val outFile = File(exportDir, fileName)
-        writePdf(outFile, summary, mode, transactions)
+        writePdf(outFile, summary, mode, transactions, profileLabel)
         return outFile
     }
 
@@ -37,7 +38,8 @@ object PdfExporter {
         outFile: File,
         summary: PeriodSummary,
         mode: ManagementMode,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionEntity>,
+        profileLabel: String = "Semua Profil"
     ) {
         val sortedTx = transactions.sortedBy { it.timestampMillis }
         val doc = PdfDocument()
@@ -103,7 +105,12 @@ object PdfExporter {
             headerBgPaint
         )
         canvas.drawText("Dompet Bulanan", MARGIN + 16f, MARGIN + 27f, titlePaint)
-        canvas.drawText("Laporan Keuangan Resmi • Periode: ${summary.periodLabel}", MARGIN + 16f, MARGIN + 47f, subtitlePaint)
+        canvas.drawText(
+            "Laporan Keuangan • Profil: $profileLabel • ${summary.periodLabel}",
+            MARGIN + 16f,
+            MARGIN + 47f,
+            subtitlePaint
+        )
 
         var y = MARGIN + 80f
 

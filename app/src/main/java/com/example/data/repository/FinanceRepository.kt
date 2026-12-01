@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import androidx.room.withTransaction
 import com.example.data.local.AppDatabase
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.MonthlyConfigEntity
 import com.example.data.local.MonthlyScheduleEntity
@@ -10,15 +11,18 @@ import com.example.data.local.RecurringTemplateEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.UserSettings
 import com.example.data.local.WalletEntity
+import com.example.domain.BalanceCalculator
 import com.example.domain.Formatters
 import com.example.domain.ManagementMode
 import com.example.domain.TransactionType
 import kotlinx.coroutines.flow.Flow
+import java.util.Calendar
 
 class FinanceRepository(
     private val db: AppDatabase,
     private val prefs: PreferencesManager
 ) {
+    private val budgetProfileDao = db.budgetProfileDao()
     private val transactionDao = db.transactionDao()
     private val categoryDao = db.categoryDao()
     private val walletDao = db.walletDao()
@@ -26,6 +30,7 @@ class FinanceRepository(
     private val monthlyConfigDao = db.monthlyConfigDao()
     private val monthlyScheduleDao = db.monthlyScheduleDao()
 
+    val allBudgetProfiles: Flow<List<BudgetProfileEntity>> = budgetProfileDao.getAllProfiles()
     val allTransactions: Flow<List<TransactionEntity>> = transactionDao.getAllTransactions()
     val allCategories: Flow<List<CategoryEntity>> = categoryDao.getAllCategories()
     val allWallets: Flow<List<WalletEntity>> = walletDao.getAllWallets()
@@ -35,7 +40,59 @@ class FinanceRepository(
     val userSettings: Flow<UserSettings> = prefs.userSettingsFlow
 
     suspend fun seedDefaultsIfNeeded() {
+        val snapshotSettings = prefs.getSnapshot()
+        val legacySynced = prefs.isLegacyProfileSynced()
+
         db.withTransaction {
+            if (budgetProfileDao.count() == 0) {
+                budgetProfileDao.insertProfile(
+                    BudgetProfileEntity(
+                        id = 1L,
+                        name = "Keuangan Bulanan A",
+                        yearMonth = "",
+                        initialBalance = snapshotSettings.defaultInitialBalance,
+                        monthlyLimit = snapshotSettings.defaultMonthlyLimit,
+                        colorHex = 0xFF0D9488,
+                        isDefault = true
+                    )
+                )
+            } else if (!legacySynced) {
+                val p1 = budgetProfileDao.getById(1L)
+                if (p1 != null && p1.initialBalance == 0L && p1.monthlyLimit == 3_000_000L) {
+                    val cal = Calendar.getInstance()
+                    val configs = monthlyConfigDao.getAllConfigsOnce()
+                    val migratedInitial = if (configs.isNotEmpty()) {
+                        BalanceCalculator.computeMonthOpeningBalance(
+                            year = cal.get(Calendar.YEAR),
+                            monthZeroBased = cal.get(Calendar.MONTH),
+                            transactions = emptyList(),
+                            monthlyConfigs = configs,
+                            defaultInitialBalance = snapshotSettings.defaultInitialBalance
+                        )
+                    } else {
+                        snapshotSettings.defaultInitialBalance
+                    }
+                    val migratedLimit = if (configs.isNotEmpty()) {
+                        BalanceCalculator.resolveMonthlyLimit(
+                            year = cal.get(Calendar.YEAR),
+                            monthZeroBased = cal.get(Calendar.MONTH),
+                            monthlyConfigs = configs,
+                            defaultMonthlyLimit = snapshotSettings.defaultMonthlyLimit
+                        )
+                    } else {
+                        snapshotSettings.defaultMonthlyLimit
+                    }
+                    if (migratedInitial != p1.initialBalance || migratedLimit != p1.monthlyLimit) {
+                        budgetProfileDao.updateProfile(
+                            p1.copy(
+                                initialBalance = migratedInitial,
+                                monthlyLimit = migratedLimit
+                            )
+                        )
+                    }
+                }
+            }
+
             if (categoryDao.count() == 0) {
                 categoryDao.insertAll(defaultCategories())
             }
@@ -59,7 +116,8 @@ class FinanceRepository(
                             walletId = bankWallet.id,
                             walletName = bankWallet.name,
                             note = "Tagihan listrik bulanan PLN",
-                            dayOfMonth = 5
+                            dayOfMonth = 5,
+                            profileId = 1L
                         ),
                         RecurringTemplateEntity(
                             title = "Internet WiFi",
@@ -69,7 +127,8 @@ class FinanceRepository(
                             walletId = bankWallet.id,
                             walletName = bankWallet.name,
                             note = "Tagihan internet rumah bulanan",
-                            dayOfMonth = 10
+                            dayOfMonth = 10,
+                            profileId = 1L
                         ),
                         RecurringTemplateEntity(
                             title = "Cicilan",
@@ -79,7 +138,8 @@ class FinanceRepository(
                             walletId = bankWallet.id,
                             walletName = bankWallet.name,
                             note = "Pembayaran cicilan bulanan",
-                            dayOfMonth = 15
+                            dayOfMonth = 15,
+                            profileId = 1L
                         ),
                         RecurringTemplateEntity(
                             title = "BPJS Kesehatan",
@@ -89,13 +149,47 @@ class FinanceRepository(
                             walletId = ewallet.id,
                             walletName = ewallet.name,
                             note = "Iuran BPJS Kesehatan bulanan",
-                            dayOfMonth = 10
+                            dayOfMonth = 10,
+                            profileId = 1L
                         )
                     )
                 )
             }
         }
+        if (!legacySynced) {
+            prefs.markLegacyProfileSynced()
+        }
     }
+
+    suspend fun insertBudgetProfile(profile: BudgetProfileEntity): Long {
+        return budgetProfileDao.insertProfile(profile)
+    }
+
+    suspend fun updateBudgetProfile(profile: BudgetProfileEntity) {
+        budgetProfileDao.updateProfile(profile)
+        if (profile.isDefault) {
+            val ym = Formatters.currentYearMonthKey()
+            monthlyConfigDao.upsertConfig(
+                MonthlyConfigEntity(
+                    yearMonth = ym,
+                    initialBalance = profile.initialBalance,
+                    monthlyLimit = profile.monthlyLimit
+                )
+            )
+            prefs.setDefaultTargets(profile.initialBalance, profile.monthlyLimit)
+        }
+    }
+
+    suspend fun deleteBudgetProfileAndData(profileId: Long) {
+        db.withTransaction {
+            transactionDao.deleteByProfileId(profileId)
+            monthlyScheduleDao.deleteByProfileId(profileId)
+            templateDao.deleteByProfileId(profileId)
+            budgetProfileDao.deleteById(profileId)
+        }
+    }
+
+    suspend fun setActiveProfileId(profileId: Long) = prefs.setActiveProfileId(profileId)
 
     suspend fun getTransactionById(id: Long): TransactionEntity? {
         return transactionDao.getById(id)
@@ -154,6 +248,22 @@ class FinanceRepository(
         return monthlyScheduleDao.getAllSchedulesOnce()
     }
 
+    suspend fun saveProfileTargets(profileId: Long, initialBalance: Long, monthlyLimit: Long) {
+        val profile = budgetProfileDao.getById(profileId)
+        if (profile != null) {
+            budgetProfileDao.updateProfile(
+                profile.copy(
+                    initialBalance = initialBalance,
+                    monthlyLimit = monthlyLimit
+                )
+            )
+        }
+        if (profile?.isDefault == true || profileId == 1L) {
+            val ym = Formatters.currentYearMonthKey()
+            saveMonthlyConfig(ym, initialBalance, monthlyLimit)
+        }
+    }
+
     suspend fun saveMonthlyConfig(yearMonth: String, initialBalance: Long, monthlyLimit: Long) {
         monthlyConfigDao.upsertConfig(
             MonthlyConfigEntity(
@@ -184,6 +294,12 @@ class FinanceRepository(
                 monthlyLimit = monthlyLimit
             )
         )
+        val p1 = budgetProfileDao.getById(1L)
+        if (p1 != null) {
+            budgetProfileDao.updateProfile(
+                p1.copy(initialBalance = initialBalance, monthlyLimit = monthlyLimit)
+            )
+        }
     }
 
     suspend fun setReminder(enabled: Boolean, hour: Int, minute: Int) {
@@ -210,11 +326,25 @@ class FinanceRepository(
             wallets = walletDao.getAllWalletsOnce(),
             templates = templateDao.getAllTemplatesOnce(),
             monthlyConfigs = monthlyConfigDao.getAllConfigsOnce(),
-            monthlySchedules = monthlyScheduleDao.getAllSchedulesOnce()
+            monthlySchedules = monthlyScheduleDao.getAllSchedulesOnce(),
+            budgetProfiles = budgetProfileDao.getAllProfilesOnce()
         )
     }
 
     suspend fun restoreFromBackup(data: BackupSnapshotData) {
+        val restoredProfiles = data.budgetProfiles.ifEmpty {
+            listOf(
+                BudgetProfileEntity(
+                    id = 1L,
+                    name = "Keuangan Bulanan A",
+                    yearMonth = "",
+                    initialBalance = data.settings.defaultInitialBalance,
+                    monthlyLimit = data.settings.defaultMonthlyLimit,
+                    colorHex = 0xFF0D9488,
+                    isDefault = true
+                )
+            )
+        }
         db.withTransaction {
             transactionDao.deleteAll()
             categoryDao.deleteAll()
@@ -222,7 +352,9 @@ class FinanceRepository(
             templateDao.deleteAll()
             monthlyConfigDao.deleteAll()
             monthlyScheduleDao.deleteAll()
+            budgetProfileDao.deleteAll()
 
+            budgetProfileDao.insertAll(restoredProfiles)
             val catsToInsert = data.categories.ifEmpty { defaultCategories() }
             val walletsToInsert = data.wallets.ifEmpty { defaultWallets() }
             categoryDao.insertAll(catsToInsert)
@@ -246,6 +378,8 @@ class FinanceRepository(
             data.settings.defaultMonthlyLimit
         )
         prefs.setDarkMode(data.settings.isDarkMode)
+        val defaultProf = restoredProfiles.firstOrNull { it.isDefault } ?: restoredProfiles.first()
+        prefs.setActiveProfileId(defaultProf.id)
     }
 
     companion object {
@@ -279,5 +413,6 @@ data class BackupSnapshotData(
     val wallets: List<WalletEntity>,
     val templates: List<RecurringTemplateEntity>,
     val monthlyConfigs: List<MonthlyConfigEntity>,
-    val monthlySchedules: List<MonthlyScheduleEntity> = emptyList()
+    val monthlySchedules: List<MonthlyScheduleEntity> = emptyList(),
+    val budgetProfiles: List<BudgetProfileEntity> = emptyList()
 )

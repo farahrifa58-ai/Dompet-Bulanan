@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.MonthlyConfigEntity
 import com.example.data.local.TransactionEntity
 import java.util.Calendar
@@ -9,14 +10,6 @@ object BalanceCalculator {
     /**
      * Computes the opening balance for a target month (year, monthZeroBased) using cumulative
      * cross-month carry-over (rollover).
-     *
-     * Rules:
-     * - If an explicit MonthlyConfig exists for the target month, its initialBalance is the
-     *   authoritative opening balance for that month.
-     * - Otherwise, finds the latest MonthlyConfig strictly before targetYm as the anchor,
-     *   and adds all INCOME minus all EXPENSE transactions occurring from anchorStart until targetStart.
-     * - If no prior MonthlyConfig exists, starts from defaultInitialBalance plus all transactions
-     *   strictly before targetStart.
      */
     fun computeMonthOpeningBalance(
         year: Int,
@@ -52,6 +45,83 @@ object BalanceCalculator {
         val priorIncome = priorTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
         val priorExpense = priorTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
         return defaultInitialBalance + priorIncome - priorExpense
+    }
+
+    /**
+     * Computes the opening balance for a specific BudgetProfileEntity in (year, monthZeroBased).
+     * - Default profile (isDefault == true) respects legacy monthlyConfigs if present, falling back to profile.initialBalance.
+     * - Secondary profiles start from profile.initialBalance + net prior-month transactions for that profile.
+     */
+    fun computeProfileMonthOpeningBalance(
+        profile: BudgetProfileEntity,
+        year: Int,
+        monthZeroBased: Int,
+        allTransactions: List<TransactionEntity>,
+        monthlyConfigs: List<MonthlyConfigEntity>
+    ): Long {
+        val profileTx = allTransactions.filter { it.profileId == profile.id }
+        if (profile.isDefault && monthlyConfigs.isNotEmpty()) {
+            return computeMonthOpeningBalance(
+                year = year,
+                monthZeroBased = monthZeroBased,
+                transactions = profileTx,
+                monthlyConfigs = monthlyConfigs,
+                defaultInitialBalance = profile.initialBalance
+            )
+        }
+        val (targetStart, _) = Formatters.monthRangeMillis(year, monthZeroBased)
+        val priorTx = profileTx.filter { it.timestampMillis < targetStart }
+        val priorIncome = priorTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+        val priorExpense = priorTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+        return profile.initialBalance + priorIncome - priorExpense
+    }
+
+    /**
+     * Computes combined opening balance across multiple profiles ("Semua Profil").
+     */
+    fun computeAllProfilesMonthOpeningBalance(
+        profiles: List<BudgetProfileEntity>,
+        year: Int,
+        monthZeroBased: Int,
+        allTransactions: List<TransactionEntity>,
+        monthlyConfigs: List<MonthlyConfigEntity>,
+        fallbackDefaultBalance: Long
+    ): Long {
+        if (profiles.isEmpty()) {
+            return computeMonthOpeningBalance(
+                year = year,
+                monthZeroBased = monthZeroBased,
+                transactions = allTransactions,
+                monthlyConfigs = monthlyConfigs,
+                defaultInitialBalance = fallbackDefaultBalance
+            )
+        }
+        return profiles.sumOf { p ->
+            computeProfileMonthOpeningBalance(
+                profile = p,
+                year = year,
+                monthZeroBased = monthZeroBased,
+                allTransactions = allTransactions,
+                monthlyConfigs = monthlyConfigs
+            )
+        }
+    }
+
+    fun resolveProfileMonthlyLimit(
+        profile: BudgetProfileEntity,
+        year: Int,
+        monthZeroBased: Int,
+        monthlyConfigs: List<MonthlyConfigEntity>
+    ): Long {
+        if (profile.isDefault && monthlyConfigs.isNotEmpty()) {
+            return resolveMonthlyLimit(
+                year = year,
+                monthZeroBased = monthZeroBased,
+                monthlyConfigs = monthlyConfigs,
+                defaultMonthlyLimit = profile.monthlyLimit
+            )
+        }
+        return profile.monthlyLimit
     }
 
     /**

@@ -18,11 +18,12 @@ object XlsxExporter {
         summary: PeriodSummary,
         mode: ManagementMode,
         transactions: List<TransactionEntity>,
-        fileName: String
+        fileName: String,
+        profileLabel: String = "Semua Profil"
     ): File {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val outFile = File(exportDir, fileName)
-        writeXlsx(outFile, summary, mode, transactions)
+        writeXlsx(outFile, summary, mode, transactions, profileLabel)
         return outFile
     }
 
@@ -30,7 +31,8 @@ object XlsxExporter {
         outFile: File,
         summary: PeriodSummary,
         mode: ManagementMode,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionEntity>,
+        profileLabel: String = "Semua Profil"
     ) {
         val sortedTx = transactions.sortedBy { it.timestampMillis }
         ZipOutputStream(FileOutputStream(outFile)).use { zip ->
@@ -39,7 +41,7 @@ object XlsxExporter {
             writeEntry(zip, "xl/workbook.xml", workbookXml())
             writeEntry(zip, "xl/_rels/workbook.xml.rels", workbookRelsXml())
             writeEntry(zip, "xl/styles.xml", stylesXml())
-            writeEntry(zip, "xl/worksheets/sheet1.xml", sheetXml(summary, mode, sortedTx))
+            writeEntry(zip, "xl/worksheets/sheet1.xml", sheetXml(summary, mode, sortedTx, profileLabel))
         }
     }
 
@@ -129,7 +131,8 @@ object XlsxExporter {
     private fun sheetXml(
         summary: PeriodSummary,
         mode: ManagementMode,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionEntity>,
+        profileLabel: String
     ): String {
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
@@ -149,6 +152,7 @@ object XlsxExporter {
 
         var row = 1
         sb.append(textRow(row++, listOf("DOMPET BULANAN - LAPORAN KEUANGAN"), style = 2))
+        sb.append(textRow(row++, listOf("Profil Keuangan", profileLabel), style = 5))
         sb.append(textRow(row++, listOf("Periode", summary.periodLabel), style = 5))
         sb.append(textRow(row++, listOf("Mode Kelola", mode.title), style = 0))
 

@@ -209,16 +209,20 @@ private fun AturUangMainScaffold(viewModel: MainViewModel) {
                             AppTab.HOME -> HomeScreen(
                                 uiState = uiState,
                                 onToggleTheme = viewModel::toggleTheme,
+                                onSelectHomeProfile = viewModel::selectHomeProfile,
+                                onCreateBudgetProfile = viewModel::createBudgetProfile,
+                                onUpdateBudgetProfile = viewModel::updateBudgetProfile,
+                                onDeleteBudgetProfile = viewModel::deleteBudgetProfile,
                                 onOpenAddTransaction = { type ->
-                                    editingTx = null
-                                    sheetType = type
-                                    showTxSheet = true
-                                },
+                                     editingTx = null
+                                     sheetType = type
+                                     showTxSheet = true
+                                 },
                                 onEditTransaction = { tx ->
-                                    editingTx = tx
-                                    sheetType = tx.type
-                                    showTxSheet = true
-                                },
+                                     editingTx = tx
+                                     sheetType = tx.type
+                                     showTxSheet = true
+                                 },
                                 onDeleteTransaction = viewModel::deleteTransaction,
                                 onUseTemplate = viewModel::logTemplateOneTap,
                                 onSaveMonthTargets = viewModel::saveCurrentMonthTargets,
@@ -228,9 +232,9 @@ private fun AturUangMainScaffold(viewModel: MainViewModel) {
                                 onUnmarkSchedulePaid = viewModel::unmarkSchedulePaid,
                                 onDeleteSchedule = viewModel::deleteMonthlySchedule,
                                 onOpenWalletInHistory = { walletId ->
-                                    viewModel.updateFilter { it.copy(selectedWalletId = walletId) }
-                                    activeTab = AppTab.HISTORY
-                                },
+                                     viewModel.updateFilter { it.copy(selectedWalletId = walletId) }
+                                     activeTab = AppTab.HISTORY
+                                 },
                                 onOpenSettings = { activeTab = AppTab.SETTINGS }
                             )
                             AppTab.HISTORY -> HistoryScreen(
@@ -250,6 +254,12 @@ private fun AturUangMainScaffold(viewModel: MainViewModel) {
                                 onToggleTheme = viewModel::toggleTheme,
                                 onUpdateFilter = viewModel::updateFilter,
                                 onGenerateExport = viewModel::generateExport,
+                                onEditTransaction = { tx ->
+                                    editingTx = tx
+                                    sheetType = tx.type
+                                    showTxSheet = true
+                                },
+                                onDeleteTransaction = viewModel::deleteTransaction,
                                 onShowMessage = viewModel::showMessage,
                                 onBackToHome = { activeTab = AppTab.HOME }
                             )
@@ -312,6 +322,8 @@ private fun AturUangMainScaffold(viewModel: MainViewModel) {
             editingTransaction = editingTx,
             categories = uiState.categories,
             wallets = uiState.wallets,
+            budgetProfiles = uiState.budgetProfiles,
+            initialProfileId = uiState.activeProfile?.id ?: 1L,
             onDismiss = {
                 showTxSheet = false
                 editingTx = null

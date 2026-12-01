@@ -8,8 +8,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -71,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.ReceiptImageStorage
 import com.example.data.local.TransactionEntity
@@ -91,6 +95,8 @@ fun TransactionSheet(
     editingTransaction: TransactionEntity?,
     categories: List<CategoryEntity>,
     wallets: List<WalletEntity>,
+    budgetProfiles: List<BudgetProfileEntity> = emptyList(),
+    initialProfileId: Long = 1L,
     onDismiss: () -> Unit,
     onAddCategory: (name: String, type: TransactionType) -> Unit,
     onSave: (
@@ -101,7 +107,8 @@ fun TransactionSheet(
         wallet: WalletEntity,
         timestampMillis: Long,
         note: String,
-        receiptImagePath: String?
+        receiptImagePath: String?,
+        profileId: Long
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -128,6 +135,14 @@ fun TransactionSheet(
             ?.takeIf { id -> wallets.any { it.id == id } }
             ?: wallets.firstOrNull()?.id ?: 0L
         mutableLongStateOf(initialWallet)
+    }
+    var selectedProfileId by remember(editingTransaction, budgetProfiles, initialProfileId) {
+        val defId = editingTransaction?.profileId
+            ?.takeIf { id -> budgetProfiles.isEmpty() || budgetProfiles.any { it.id == id } }
+            ?: budgetProfiles.firstOrNull { it.id == initialProfileId }?.id
+            ?: budgetProfiles.firstOrNull()?.id
+            ?: initialProfileId
+        mutableLongStateOf(defId)
     }
     var timestampMillis by remember(editingTransaction) {
         mutableLongStateOf(editingTransaction?.timestampMillis ?: System.currentTimeMillis())
@@ -310,6 +325,53 @@ fun TransactionSheet(
                 label = "Nominal (Rp)",
                 testTag = "tx_amount_input"
             )
+
+            if (budgetProfiles.size > 1) {
+                Text(
+                    text = "Profil Keuangan",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    budgetProfiles.forEach { prof ->
+                        val selected = selectedProfileId == prof.id
+                        val accent = Color(prof.colorHex)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = if (selected) BorderStroke(1.5.dp, accent) else null,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedProfileId = prof.id }
+                                .testTag("tx_profile_chip_${prof.id}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Text(
+                                    text = prof.name,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Category Selection with FlowRow + Add New
             Row(
@@ -667,7 +729,8 @@ fun TransactionSheet(
                             selectedWallet,
                             timestampMillis,
                             note,
-                            finalPath
+                            finalPath,
+                            selectedProfileId
                         )
                         onDismiss()
                     }

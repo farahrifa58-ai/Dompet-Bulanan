@@ -11,7 +11,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="true"
@@ -52,6 +54,10 @@
 
         <receiver
             android:name=".notification.ScheduleAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notification.StopAlarmSoundReceiver"
             android:exported="false" />
 
         <receiver

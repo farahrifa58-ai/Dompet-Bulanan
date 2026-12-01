@@ -10,6 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        BudgetProfileEntity::class,
         TransactionEntity::class,
         CategoryEntity::class,
         WalletEntity::class,
@@ -17,11 +18,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MonthlyConfigEntity::class,
         MonthlyScheduleEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun budgetProfileDao(): BudgetProfileDao
     abstract fun transactionDao(): TransactionDao
     abstract fun categoryDao(): CategoryDao
     abstract fun walletDao(): WalletDao
@@ -61,6 +63,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `budget_profiles` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `yearMonth` TEXT NOT NULL,
+                        `initialBalance` INTEGER NOT NULL,
+                        `monthlyLimit` INTEGER NOT NULL,
+                        `colorHex` INTEGER NOT NULL,
+                        `isDefault` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `budget_profiles` (`id`, `name`, `yearMonth`, `initialBalance`, `monthlyLimit`, `colorHex`, `isDefault`)
+                    VALUES (1, 'Keuangan Bulanan A', '', 0, 3000000, 4279080072, 1)
+                    """.trimIndent()
+                )
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `profileId` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `recurring_templates` ADD COLUMN `profileId` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `monthly_schedules` ADD COLUMN `profileId` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -68,7 +97,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "atur_uang_bulanan.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

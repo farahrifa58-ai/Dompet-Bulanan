@@ -1,5 +1,6 @@
 package com.example.backup
 
+import com.example.data.local.BudgetProfileEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.MonthlyConfigEntity
 import com.example.data.local.MonthlyScheduleEntity
@@ -25,7 +26,7 @@ object BackupSerializer {
         val now = System.currentTimeMillis()
         val root = JSONObject().apply {
             put("app", "Dompet Bulanan")
-            put("schemaVersion", 3)
+            put("schemaVersion", 4)
             put("backupTimestampMillis", now)
 
             put("settings", JSONObject().apply {
@@ -33,6 +34,20 @@ object BackupSerializer {
                 put("managementMode", snapshot.settings.managementMode.name)
                 put("defaultInitialBalance", snapshot.settings.defaultInitialBalance)
                 put("defaultMonthlyLimit", snapshot.settings.defaultMonthlyLimit)
+            })
+
+            put("budgetProfiles", JSONArray().apply {
+                snapshot.budgetProfiles.forEach { p ->
+                    put(JSONObject().apply {
+                        put("id", p.id)
+                        put("name", p.name)
+                        put("yearMonth", p.yearMonth)
+                        put("initialBalance", p.initialBalance)
+                        put("monthlyLimit", p.monthlyLimit)
+                        put("colorHex", p.colorHex)
+                        put("isDefault", p.isDefault)
+                    })
+                }
             })
 
             put("categories", JSONArray().apply {
@@ -72,6 +87,7 @@ object BackupSerializer {
                         put("walletName", t.walletName)
                         put("note", t.note)
                         put("dayOfMonth", t.dayOfMonth)
+                        put("profileId", t.profileId)
                     })
                 }
             })
@@ -100,6 +116,7 @@ object BackupSerializer {
                         put("note", ms.note)
                         put("isActive", ms.isActive)
                         put("lastPaidYearMonth", ms.lastPaidYearMonth ?: "")
+                        put("profileId", ms.profileId)
                     })
                 }
             })
@@ -117,6 +134,7 @@ object BackupSerializer {
                         put("timestampMillis", tx.timestampMillis)
                         put("note", tx.note)
                         put("receiptImagePath", tx.receiptImagePath ?: "")
+                        put("profileId", tx.profileId)
                         if (!tx.receiptImagePath.isNullOrBlank() && imageBase64Provider != null) {
                             imageBase64Provider(tx.receiptImagePath)?.let { base64 ->
                                 put("receiptImageBase64", base64)
@@ -134,7 +152,7 @@ object BackupSerializer {
             val cleaned = rawJson.trim().removePrefix("\uFEFF")
             val root = JSONObject(cleaned)
             require(
-                root.has("transactions") || root.has("settings") || root.has("categories") || root.has("wallets") || root.has("monthlySchedules")
+                root.has("transactions") || root.has("settings") || root.has("categories") || root.has("wallets") || root.has("monthlySchedules") || root.has("budgetProfiles")
             ) {
                 "Format file cadangan tidak dikenali sebagai cadangan Dompet Bulanan."
             }
@@ -146,12 +164,13 @@ object BackupSerializer {
             val nowCal = java.util.Calendar.getInstance()
             val curYear = nowCal.get(java.util.Calendar.YEAR)
             val curMonth = nowCal.get(java.util.Calendar.MONTH)
-            val curOpening = BalanceCalculator.computeMonthOpeningBalance(
+            val curOpening = BalanceCalculator.computeAllProfilesMonthOpeningBalance(
+                profiles = parsed.budgetProfiles,
                 year = curYear,
                 monthZeroBased = curMonth,
-                transactions = parsed.transactions,
+                allTransactions = parsed.transactions,
                 monthlyConfigs = parsed.monthlyConfigs,
-                defaultInitialBalance = parsed.settings.defaultInitialBalance
+                fallbackDefaultBalance = parsed.settings.defaultInitialBalance
             )
             val (curStart, curEnd) = Formatters.monthRangeMillis(curYear, curMonth)
             val curTx = parsed.transactions.filter { it.timestampMillis in curStart..curEnd }
@@ -167,6 +186,7 @@ object BackupSerializer {
                 walletCount = parsed.wallets.size,
                 templateCount = parsed.templates.size,
                 scheduleCount = parsed.monthlySchedules.size,
+                profileCount = parsed.budgetProfiles.size.coerceAtLeast(1),
                 totalNetBalance = totalBalance,
                 sourceLabel = sourceLabel,
                 rawJson = cleaned
@@ -206,6 +226,28 @@ object BackupSerializer {
             defaultInitialBalance = settingsObj?.optLong("defaultInitialBalance", 0L) ?: 0L,
             defaultMonthlyLimit = settingsObj?.optLong("defaultMonthlyLimit", 3_000_000L) ?: 3_000_000L
         )
+
+        val budgetProfiles = buildList {
+            val arr = root.optJSONArray("budgetProfiles")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "").trim()
+                    if (name.isEmpty()) continue
+                    add(
+                        BudgetProfileEntity(
+                            id = obj.optLong("id", 0L),
+                            name = name,
+                            yearMonth = obj.optString("yearMonth", ""),
+                            initialBalance = obj.optLong("initialBalance", 0L),
+                            monthlyLimit = obj.optLong("monthlyLimit", 3_000_000L).coerceAtLeast(0L),
+                            colorHex = obj.optLong("colorHex", 0xFF0D9488),
+                            isDefault = obj.optBoolean("isDefault", false)
+                        )
+                    )
+                }
+            }
+        }
 
         val categories = buildList {
             val arr = root.optJSONArray("categories")
@@ -267,7 +309,8 @@ object BackupSerializer {
                             walletId = obj.optLong("walletId", 1L),
                             walletName = obj.optString("walletName", "Dompet Tunai"),
                             note = obj.optString("note", ""),
-                            dayOfMonth = obj.optInt("dayOfMonth", 1).coerceIn(1, 28)
+                            dayOfMonth = obj.optInt("dayOfMonth", 1).coerceIn(1, 28),
+                            profileId = obj.optLong("profileId", 1L).coerceAtLeast(1L)
                         )
                     )
                 }
@@ -312,7 +355,8 @@ object BackupSerializer {
                             walletName = obj.optString("walletName", "Dompet Tunai"),
                             note = obj.optString("note", ""),
                             isActive = obj.optBoolean("isActive", true),
-                            lastPaidYearMonth = lastPaid
+                            lastPaidYearMonth = lastPaid,
+                            profileId = obj.optLong("profileId", 1L).coerceAtLeast(1L)
                         )
                     )
                 }
@@ -350,7 +394,8 @@ object BackupSerializer {
                             walletName = obj.optString("walletName", "Dompet Tunai"),
                             timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis()),
                             note = obj.optString("note", ""),
-                            receiptImagePath = resolvedReceiptPath
+                            receiptImagePath = resolvedReceiptPath,
+                            profileId = obj.optLong("profileId", 1L).coerceAtLeast(1L)
                         )
                     )
                 }
@@ -364,7 +409,8 @@ object BackupSerializer {
             wallets = wallets,
             templates = templates,
             monthlyConfigs = monthlyConfigs,
-            monthlySchedules = monthlySchedules
+            monthlySchedules = monthlySchedules,
+            budgetProfiles = budgetProfiles
         )
     }
 }

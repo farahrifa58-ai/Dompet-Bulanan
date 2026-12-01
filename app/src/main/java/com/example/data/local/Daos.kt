@@ -8,6 +8,36 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+interface BudgetProfileDao {
+    @Query("SELECT * FROM budget_profiles ORDER BY isDefault DESC, id ASC")
+    fun getAllProfiles(): Flow<List<BudgetProfileEntity>>
+
+    @Query("SELECT * FROM budget_profiles ORDER BY isDefault DESC, id ASC")
+    suspend fun getAllProfilesOnce(): List<BudgetProfileEntity>
+
+    @Query("SELECT * FROM budget_profiles WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): BudgetProfileEntity?
+
+    @Query("SELECT COUNT(*) FROM budget_profiles")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProfile(profile: BudgetProfileEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(profiles: List<BudgetProfileEntity>)
+
+    @Update
+    suspend fun updateProfile(profile: BudgetProfileEntity)
+
+    @Query("DELETE FROM budget_profiles WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM budget_profiles")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY timestampMillis DESC, id DESC")
     fun getAllTransactions(): Flow<List<TransactionEntity>>
@@ -29,6 +59,9 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM transactions WHERE profileId = :profileId")
+    suspend fun deleteByProfileId(profileId: Long)
 
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()
@@ -105,6 +138,9 @@ interface RecurringTemplateDao {
     @Query("DELETE FROM recurring_templates WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM recurring_templates WHERE profileId = :profileId")
+    suspend fun deleteByProfileId(profileId: Long)
+
     @Query("DELETE FROM recurring_templates")
     suspend fun deleteAll()
 }
@@ -149,6 +185,9 @@ interface MonthlyScheduleDao {
 
     @Query("DELETE FROM monthly_schedules WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM monthly_schedules WHERE profileId = :profileId")
+    suspend fun deleteByProfileId(profileId: Long)
 
     @Query("DELETE FROM monthly_schedules")
     suspend fun deleteAll()

@@ -81,6 +81,7 @@ data class BackupPreview(
     val walletCount: Int,
     val templateCount: Int,
     val scheduleCount: Int,
+    val profileCount: Int = 1,
     val totalNetBalance: Long,
     val sourceLabel: String,
     val rawJson: String
