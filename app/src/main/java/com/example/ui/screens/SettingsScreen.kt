@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -162,6 +163,7 @@ fun SettingsScreen(
     onSignOutGoogle: () -> Unit,
     onBackupToCloud: (onLegacyIntent: (Intent) -> Unit) -> Unit,
     onRestoreFromCloud: (onLegacyIntent: (Intent) -> Unit) -> Unit,
+    onToggleAutoCloudBackup: (Boolean) -> Unit,
     onBuildLocalBackupJson: suspend () -> String,
     onPreviewLocalBackupJson: (String) -> Unit,
     onConfirmRestoreBackup: () -> Unit,
@@ -601,7 +603,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Menggunakan jadwal Alarm Jam Sistem (setAlarmClock), WakeLock, dan tombol \"Matikan Suara\" agar tetap berbunyi saat layar mati atau aplikasi ditutup.",
+                                text = "Menggunakan jadwal Alarm Jam Sistem (setAlarmClock), Foreground Service, WakeLock, dan tombol \"Matikan Suara\" agar alarm tetap berbunyi saat layar mati atau aplikasi ditutup—seperti aplikasi Jam HP tanpa harus menonaktifkan pengoptimalan baterai.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -663,7 +665,7 @@ fun SettingsScreen(
                                     text = if (isIgnoringBatteryOpt) {
                                         "Pengoptimalan Baterai: Bebas Pembatasan"
                                     } else {
-                                        "Pengoptimalan Baterai: Dibatasi Sistem (Disarankan Bebas)"
+                                        "Pengoptimalan Baterai: Standar Sistem (Opsional diubah jika diblokir merek HP)"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -689,7 +691,54 @@ fun SettingsScreen(
                             ) {
                                 Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Atur Pengoptimalan Baterai HP")
+                                Text("Buka Pengaturan Baterai (Opsional)")
+                            }
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                val notifManager = remember(context) {
+                                    context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                                }
+                                val canFullScreen = notifManager?.canUseFullScreenIntent() == true
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (canFullScreen) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = if (canFullScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (canFullScreen) {
+                                            "Tampilan Layar Terkunci Alarm: Aktif"
+                                        } else {
+                                            "Tampilan Layar Terkunci Alarm: Perlu Izin (Opsional)"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (!canFullScreen) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val fsiIntent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                            }
+                                            runCatching { context.startActivity(fsiIntent) }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("full_screen_intent_settings_button")
+                                    ) {
+                                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Izinkan Alarm Layar Penuh")
+                                    }
+                                }
                             }
                         }
                     }
@@ -831,8 +880,8 @@ fun SettingsScreen(
 
             // 5. Cadangkan & Pulihkan Data (Cloud Akun Google + Local JSON)
             item {
-                val backupSummary = settings.googleEmail?.let {
-                    "Cloud Aktif: $it"
+                val backupSummary = settings.googleEmail?.let { email ->
+                    if (settings.autoCloudBackupEnabled) "Cloud Auto: $email" else "Cloud Aktif: $email"
                 } ?: "Cloud Akun Google (Belum login) • Cadangan lokal .json"
                 ExpandableSettingsCard(
                     title = "Cadangkan & Pulihkan Data",
@@ -925,6 +974,46 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Backup Otomatis Setiap Transaksi",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = when {
+                                        settings.autoCloudBackupEnabled && settings.googleEmail != null ->
+                                            "Aktif • Setiap input pemasukan/pengeluaran langsung dicadangkan ke Cloud"
+                                        settings.autoCloudBackupEnabled ->
+                                            "Siap aktif • Login Akun Google agar transaksi otomatis dicadangkan"
+                                        else ->
+                                            "Nonaktif • Gunakan tombol Backup ke Cloud Sekarang secara manual"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.autoCloudBackupEnabled,
+                                onCheckedChange = onToggleAutoCloudBackup,
+                                modifier = Modifier.testTag("auto_cloud_backup_switch")
+                            )
                         }
                     }
 

@@ -34,6 +34,8 @@ data class UserSettings(
     val googleEmail: String? = null,
     val googleDisplayName: String? = null,
     val lastDriveBackupMillis: Long? = null,
+    val autoCloudBackupEnabled: Boolean = true,
+    val hasPendingCloudBackup: Boolean = false,
     val activeProfileId: Long = 1L
 )
 
@@ -54,6 +56,8 @@ class PreferencesManager(private val context: Context) {
         val GOOGLE_EMAIL = stringPreferencesKey("google_email")
         val GOOGLE_DISPLAY_NAME = stringPreferencesKey("google_display_name")
         val LAST_DRIVE_BACKUP_MILLIS = longPreferencesKey("last_drive_backup_millis")
+        val AUTO_CLOUD_BACKUP_ENABLED = booleanPreferencesKey("auto_cloud_backup_enabled")
+        val HAS_PENDING_CLOUD_BACKUP = booleanPreferencesKey("has_pending_cloud_backup")
         val ACTIVE_PROFILE_ID = longPreferencesKey("active_profile_id")
         val LEGACY_PROFILE_SYNCED = booleanPreferencesKey("legacy_profile_synced")
     }
@@ -83,6 +87,8 @@ class PreferencesManager(private val context: Context) {
             googleEmail = prefs[Keys.GOOGLE_EMAIL],
             googleDisplayName = prefs[Keys.GOOGLE_DISPLAY_NAME],
             lastDriveBackupMillis = prefs[Keys.LAST_DRIVE_BACKUP_MILLIS],
+            autoCloudBackupEnabled = prefs[Keys.AUTO_CLOUD_BACKUP_ENABLED] ?: true,
+            hasPendingCloudBackup = prefs[Keys.HAS_PENDING_CLOUD_BACKUP] ?: false,
             activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L
         )
     }
@@ -161,5 +167,13 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setLastDriveBackupMillis(millis: Long) {
         context.dataStore.edit { it[Keys.LAST_DRIVE_BACKUP_MILLIS] = millis }
+    }
+
+    suspend fun setAutoCloudBackupEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_CLOUD_BACKUP_ENABLED] = enabled }
+    }
+
+    suspend fun setPendingAutoCloudBackup(pending: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_PENDING_CLOUD_BACKUP] = pending }
     }
 }

@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.backup.BackupSerializer
@@ -40,6 +41,8 @@ import com.example.notification.DailyReminderReceiver
 import com.example.notification.DailyReminderScheduler
 import com.example.notification.NotificationSoundHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +50,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
@@ -133,6 +138,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val filterFlow = MutableStateFlow(FilterState())
     private val transientFlow = MutableStateFlow(TransientState())
+    private val autoBackupMutex = Mutex()
+    private var autoBackupJob: Job? = null
 
     private data class TransientState(
         val backupPreview: BackupPreview? = null,
@@ -145,14 +152,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             repository.seedDefaultsIfNeeded()
-            repository.getAllSchedulesOnce()
-                .filter { it.isActive }
-                .forEach { schedule ->
-                    DailyReminderScheduler.scheduleMonthlyBillAlarm(getApplication(), schedule)
-                }
+            DailyReminderScheduler.rescheduleAllActiveAlarms(getApplication())
             val currentCloudUser = cloudBackup.currentAccountInfo()
             if (currentCloudUser != null) {
                 repository.setGoogleAccount(currentCloudUser.email, currentCloudUser.displayName)
+                val initialSettings = repository.getSettingsSnapshot()
+                if (initialSettings.autoCloudBackupEnabled &&
+                    initialSettings.hasPendingCloudBackup &&
+                    initialSettings.lastDriveBackupMillis != null
+                ) {
+                    scheduleAutoCloudBackup()
+                }
             } else {
                 repository.setGoogleAccount(null, null)
             }
@@ -653,10 +663,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 showMessage("Transaksi diperbarui.")
+                scheduleAutoCloudBackup()
             } else {
                 repository.addTransaction(entity)
                 val label = if (type == TransactionType.EXPENSE) "Pengeluaran" else "Pemasukan"
                 showMessage("$label ${Formatters.formatRupiah(amount)} dicatat.")
+                scheduleAutoCloudBackup()
             }
         }
     }
@@ -671,6 +683,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             showMessage("Transaksi dihapus.")
+            scheduleAutoCloudBackup()
         }
     }
 
@@ -700,6 +713,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             repository.addTransaction(tx)
             showMessage("Tagihan '${template.title}' (${Formatters.formatRupiah(template.amount)}) dicatat.")
+            scheduleAutoCloudBackup()
         }
     }
 
@@ -819,6 +833,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 showMessage("'${schedule.title}' ditandai sudah dibayar bulan ini.")
             }
+            scheduleAutoCloudBackup()
         }
     }
 
@@ -1118,6 +1133,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOutGoogle() {
         viewModelScope.launch {
+            autoBackupJob?.cancel()
+            repository.setPendingAutoCloudBackup(false)
             cloudBackup.signOut(getApplication())
             repository.setGoogleAccount(null, null)
             transientFlow.update { it.copy(pendingCloudAction = null) }
@@ -1149,29 +1166,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleAutoCloudBackup(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoCloudBackupEnabled(enabled)
+            if (enabled) {
+                val account = cloudBackup.currentAccountInfo()
+                if (account != null) {
+                    showMessage("Backup otomatis ke Cloud aktif. Setiap transaksi baru akan langsung dicadangkan.")
+                } else {
+                    showMessage("Backup otomatis aktif. Login Akun Google untuk mulai sinkronisasi otomatis.")
+                }
+            } else {
+                autoBackupJob?.cancel()
+                repository.setPendingAutoCloudBackup(false)
+                showMessage("Backup otomatis ke Cloud dinonaktifkan.")
+            }
+        }
+    }
+
+    private fun scheduleAutoCloudBackup() {
+        autoBackupJob?.cancel()
+        autoBackupJob = viewModelScope.launch {
+            delay(750L)
+            runAutoCloudBackupSilently()
+        }
+    }
+
+    private suspend fun runAutoCloudBackupSilently() {
+        val currentSettings = repository.getSettingsSnapshot()
+        if (!currentSettings.autoCloudBackupEnabled) return
+        if (cloudBackup.currentAccountInfo() == null) return
+
+        repository.setPendingAutoCloudBackup(true)
+        autoBackupMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val snapshot = repository.exportSnapshotData()
+                cloudBackup.uploadBackup(snapshot)
+                    .onSuccess { backupMillis ->
+                        repository.setLastDriveBackupMillis(backupMillis)
+                        repository.setPendingAutoCloudBackup(false)
+                    }
+                    .onFailure { err ->
+                        Log.w("MainViewModel", "Auto cloud backup ditunda (offline/jaringan): ${err.message}")
+                    }
+            }
+        }
+    }
+
     private suspend fun executeCloudBackup() {
         transientFlow.update { it.copy(isBusy = true) }
-        val snapshot = repository.exportSnapshotData()
-        cloudBackup.uploadBackup(snapshot)
-            .onSuccess { backupMillis ->
-                repository.setLastDriveBackupMillis(backupMillis)
-                transientFlow.update {
-                    it.copy(
-                        isBusy = false,
-                        pendingCloudAction = null,
-                        snackbarMessage = "Cadangan berhasil disimpan ke Cloud!"
-                    )
+        autoBackupMutex.withLock {
+            val snapshot = repository.exportSnapshotData()
+            cloudBackup.uploadBackup(snapshot)
+                .onSuccess { backupMillis ->
+                    repository.setLastDriveBackupMillis(backupMillis)
+                    repository.setPendingAutoCloudBackup(false)
+                    transientFlow.update {
+                        it.copy(
+                            isBusy = false,
+                            pendingCloudAction = null,
+                            snackbarMessage = "Cadangan berhasil disimpan ke Cloud!"
+                        )
+                    }
                 }
-            }
-            .onFailure { err ->
-                transientFlow.update {
-                    it.copy(
-                        isBusy = false,
-                        pendingCloudAction = null,
-                        snackbarMessage = "Backup Cloud gagal: ${err.localizedMessage}"
-                    )
+                .onFailure { err ->
+                    transientFlow.update {
+                        it.copy(
+                            isBusy = false,
+                            pendingCloudAction = null,
+                            snackbarMessage = "Backup Cloud gagal: ${err.localizedMessage}"
+                        )
+                    }
                 }
-            }
+        }
     }
 
     private suspend fun executeCloudRestore() {

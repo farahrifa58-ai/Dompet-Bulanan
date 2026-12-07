@@ -28,6 +28,15 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
             }
         }.getOrNull()
 
+        // Start foreground service SYNCHRONOUSLY inside onReceive() before Room/DataStore I/O
+        val startedSync = AlarmPlaybackService.triggerScheduleAlarm(context, scheduleId, slot)
+        if (startedSync) {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
+            return
+        }
+
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -65,8 +74,11 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                             notificationId = notifId
                         )
                     }
-                    // Reschedule both 07:00 and 20:00 slots for their next upcoming occurrences
-                    DailyReminderScheduler.scheduleMonthlyBillAlarm(context, schedule)
+                    DailyReminderScheduler.scheduleMonthlyBillAlarm(
+                        context = context,
+                        schedule = schedule,
+                        minDelayMs = 60_000L
+                    )
                 }
             } finally {
                 runCatching {

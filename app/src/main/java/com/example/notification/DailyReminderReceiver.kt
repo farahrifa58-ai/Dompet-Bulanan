@@ -32,6 +32,17 @@ class DailyReminderReceiver : BroadcastReceiver() {
             }
         }.getOrNull()
 
+        // Start foreground service SYNCHRONOUSLY inside onReceive() before returning,
+        // matching how the system Clock app wakes up under Doze / Battery Optimization.
+        val startedSync = AlarmPlaybackService.triggerDailyAlarm(context)
+        if (startedSync) {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
+            return
+        }
+
+        // Fallback path if FGS start wasn't permitted
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -44,7 +55,12 @@ class DailyReminderReceiver : BroadcastReceiver() {
                         body = context.getString(R.string.reminder_notif_body),
                         notificationId = NOTIFICATION_ID
                     )
-                    DailyReminderScheduler.scheduleDaily(context, prefs.reminderHour, prefs.reminderMinute)
+                    DailyReminderScheduler.scheduleDaily(
+                        context = context,
+                        hour = prefs.reminderHour,
+                        minute = prefs.reminderMinute,
+                        minDelayMs = 60_000L
+                    )
                 }
             } finally {
                 runCatching {
@@ -78,7 +94,18 @@ class DailyReminderReceiver : BroadcastReceiver() {
             notificationId: Int
         ) {
             val soundUri = NotificationSoundHelper.resolveSoundUri(context, settings)
-            // Directly trigger alarm-usage MediaPlayer so chosen tone plays reliably even when locked/standby
+
+            val startedService = AlarmPlaybackService.startAlarm(
+                context = context,
+                title = title,
+                body = body,
+                notificationId = notificationId,
+                soundUri = soundUri
+            )
+            if (startedService) {
+                return
+            }
+
             NotificationSoundHelper.playAlarmSound(context, soundUri)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -93,11 +120,28 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
             val tapIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AlarmPlaybackService.EXTRA_STOP_ON_OPEN, true)
+                putExtra(AlarmPlaybackService.EXTRA_NOTIFICATION_ID, notificationId)
             }
             val tapPending = PendingIntent.getActivity(
                 context,
                 notificationId,
                 tapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val fullScreenIntent = Intent(context, AlarmAlertActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AlarmPlaybackService.EXTRA_TITLE, title)
+                putExtra(AlarmPlaybackService.EXTRA_BODY, body)
+                putExtra(AlarmPlaybackService.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val fullScreenPending = PendingIntent.getActivity(
+                context,
+                notificationId + 20_000,
+                fullScreenIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
@@ -117,7 +161,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setSound(soundUri)
                 .setVibrate(longArrayOf(0, 300, 150, 350))
@@ -125,6 +169,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 .setAutoCancel(true)
                 .setDeleteIntent(stopPending)
                 .setContentIntent(tapPending)
+                .setFullScreenIntent(fullScreenPending, true)
                 .addAction(
                     android.R.drawable.ic_lock_silent_mode,
                     "Matikan Suara",

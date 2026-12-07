@@ -56,6 +56,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.TransactionEntity
 import com.example.domain.AppTab
 import com.example.domain.TransactionType
+import com.example.notification.AlarmPlaybackService
+import com.example.notification.NotificationSoundHelper
 import com.example.ui.components.OnboardingSetupDialog
 import com.example.ui.components.TransactionSheet
 import com.example.ui.screens.HistoryScreen
@@ -71,6 +73,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        stopAlarmIfOpenedFromNotification(intent)
         enableEdgeToEdge()
         setContent {
             val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
@@ -90,6 +93,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        stopAlarmIfOpenedFromNotification(intent)
+    }
+
+    private fun stopAlarmIfOpenedFromNotification(intent: Intent?) {
+        if (intent?.getBooleanExtra(AlarmPlaybackService.EXTRA_STOP_ON_OPEN, false) == true) {
+            val notifId = intent.getIntExtra(AlarmPlaybackService.EXTRA_NOTIFICATION_ID, -1)
+            AlarmPlaybackService.stopAlarm(this, notifId)
+            NotificationSoundHelper.stopAlarmSound()
         }
     }
 }
@@ -291,6 +308,7 @@ private fun AturUangMainScaffold(viewModel: MainViewModel) {
                                 onRestoreFromCloud = { onLegacyIntent ->
                                     viewModel.startCloudRestore(context, onLegacyIntent)
                                 },
+                                onToggleAutoCloudBackup = viewModel::toggleAutoCloudBackup,
                                 onBuildLocalBackupJson = viewModel::buildBackupJson,
                                 onPreviewLocalBackupJson = viewModel::previewLocalBackupJson,
                                 onConfirmRestoreBackup = viewModel::confirmRestoreBackup,

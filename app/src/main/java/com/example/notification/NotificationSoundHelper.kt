@@ -23,6 +23,7 @@ object NotificationSoundHelper {
     private var alarmPlayer: MediaPlayer? = null
     private var activeRingtoneFallback: Ringtone? = null
     private const val CHANNEL_PREFIX = "atur_uang_high_alarm_"
+    private const val SERVICE_CHANNEL_ID = "dompet_bulanan_alarm_service_v1"
 
     fun rawResForPreset(key: String): Int {
         return when (key) {
@@ -61,6 +62,29 @@ object NotificationSoundHelper {
                     ?: AppNotificationSound.CHIME_KEUANGAN.label
             }
         }
+    }
+
+    fun ensureSilentAlarmServiceChannel(context: Context): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (manager.getNotificationChannel(SERVICE_CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    SERVICE_CHANNEL_ID,
+                    context.getString(R.string.reminder_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.reminder_channel_desc)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 500)
+                    enableLights(true)
+                    setSound(null, null)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setBypassDnd(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+        return SERVICE_CHANNEL_ID
     }
 
     fun ensureHighPriorityChannel(context: Context, settings: UserSettings): String {

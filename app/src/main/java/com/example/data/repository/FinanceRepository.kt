@@ -318,6 +318,16 @@ class FinanceRepository(
         prefs.setLastDriveBackupMillis(millis)
     }
 
+    suspend fun getSettingsSnapshot(): UserSettings = prefs.getSnapshot()
+
+    suspend fun setAutoCloudBackupEnabled(enabled: Boolean) {
+        prefs.setAutoCloudBackupEnabled(enabled)
+    }
+
+    suspend fun setPendingAutoCloudBackup(pending: Boolean) {
+        prefs.setPendingAutoCloudBackup(pending)
+    }
+
     suspend fun exportSnapshotData(): BackupSnapshotData {
         return BackupSnapshotData(
             settings = prefs.getSnapshot(),
